@@ -118,7 +118,7 @@ public class MainActivity extends Activity {
 
     private void renderWaiting() {
         text("2. Send the invite to your friend", 16, Color.BLACK, true);
-        text("She opens the link on her iPhone, adds the page to her Home Screen, and allows notifications. "
+        text("She opens the link on her phone or computer and allows notifications (iPhone: she adds it to her Home Screen first). "
                 + "The link works once.", 15, GREY, false);
         gap(10);
         button("Share invite link", TEAL, v -> shareInvite());
@@ -278,7 +278,7 @@ public class MainActivity extends Activity {
     // ---------- actions ----------
 
     private void shareInvite() {
-        String msg = "I set up SafeCheck so you get an alert if I don't check in. Open this on your iPhone in Safari: "
+        String msg = "I set up SafeCheck so you get an alert if I don't check in. Open this on your phone (iPhone: use Safari): "
                 + s.inviteLink();
         startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, msg), "Send invite"));

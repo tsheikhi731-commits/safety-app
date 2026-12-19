@@ -45,6 +45,11 @@
 <script>
 const $app = document.getElementById("app");
 const standalone = window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+// iPhone/iPad only deliver web alerts from a Home Screen app; Android and computers work in the browser.
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
 
 // ---------- tiny IndexedDB store (holds the non-extractable private key) ----------
 function idb() {
@@ -78,8 +83,10 @@ function parseInvite(text) {
 function b64ToU8(b64url) { return scUnb64(b64url); }
 
 async function subscribePush() {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-    throw new Error("This phone can't receive web alerts. Update to iOS 16.4 or later and open SafeCheck from the Home Screen.");
+  if (!pushSupported) {
+    throw new Error(isIOS
+      ? "This iPhone can't receive web alerts. Update to iOS 16.4 or later and open SafeCheck from the Home Screen."
+      : "This browser can't receive alerts. Open the link in Chrome (Android) or Chrome, Edge or Firefox (computer).");
   }
   const perm = await Notification.requestPermission();
   if (perm !== "granted") throw new Error("Notifications were not allowed. Turn them on in Settings → Notifications → SafeCheck.");
@@ -126,23 +133,32 @@ function screenJoin(invite) {
         `<p>Paste the invite code you copied:</p><textarea id="code" rows="3" placeholder="Paste here"></textarea>`}
       <button id="go">Turn on alerts</button>
       <p class="muted" id="msg"></p>
-    </div>`;
-  document.getElementById("go").onclick = async (ev) => {
-    const btn = ev.target, msg = document.getElementById("msg");
+      <button class="grey" id="noalerts" style="display:none">Continue without alerts</button>
+    </div>
+    ${!isIOS ? `<p class="muted">Tip: keep notifications allowed for this site. You don't need to keep the page open.</p>` : ""}`;
+  const doJoin = async (btn, withPush) => {
+    const msg = document.getElementById("msg");
     const inv = invite || parseInvite(document.getElementById("code").value);
     if (!inv) { msg.textContent = "That doesn't look like an invite code."; return; }
     const friend_name = document.getElementById("fname").value.trim();
     if (!friend_name) { msg.textContent = "Please enter your name."; return; }
     btn.disabled = true; msg.textContent = "Setting up…";
     try {
-      const push_sub = await subscribePush();
+      const push_sub = withPush ? await subscribePush() : null;
       const keys = await scGenerateKeys();
       const r = await api({ action: "join", pair_id: inv.pair_id, invite_token: inv.invite_token, friend_pub: keys.pub, push_sub, friend_name });
       await kvSet("pair", { pair_id: inv.pair_id, friend_token: r.friend_token, owner_name: r.owner_name, pub: keys.pub });
       await kvSet("key", keys.privateKey);
       history.replaceState(null, "", location.pathname);
       start();
-    } catch (e) { btn.disabled = false; msg.textContent = e.message; }
+    } catch (e) {
+      btn.disabled = false; msg.textContent = e.message;
+      if (withPush) document.getElementById("noalerts").style.display = "block";
+    }
+  };
+  document.getElementById("go").onclick = (ev) => doJoin(ev.target, true);
+  document.getElementById("noalerts").onclick = (ev) => {
+    if (confirm("Without alerts you'll only see problems while this page is open. Continue?")) doJoin(ev.target, false);
   };
 }
 
@@ -203,6 +219,11 @@ async function screenDashboard(pair) {
       <p class="muted">${v.last_ok ? "Last check-in " + fmtFull(v.last_ok) + ". " : ""}You'll still get an alert if they press SOS.</p></div>`;
   }
 
+  const notifOk = pushSupported && Notification.permission === "granted";
+  if (!notifOk) html += `<div class="card warn"><p class="big">Alerts are off on this device</p>
+      <p class="muted">You won't be warned unless this page is open. Tap below to turn them on${isIOS && !standalone ? " (on iPhone, first add this page to your Home Screen)" : ""}.</p>
+      <button id="enable">Turn on alerts</button></div>`;
+  if (installPrompt) html += `<button class="grey" id="install">Install SafeCheck as an app</button>`;
   html += `<div class="card"><p class="muted">Safety code — should match ${name}'s app:</p><p class="code">${fp}</p></div>
     <button class="grey" id="test">Send me a test alert</button>
     <p class="muted" id="msg"></p>`;
@@ -225,6 +246,16 @@ async function screenDashboard(pair) {
   }).join("") + `</div>`;
   $app.innerHTML = html;
 
+  const en = document.getElementById("enable");
+  if (en) en.onclick = async () => {
+    try { const sub = await subscribePush();
+      await api({ action: "friend_push", pair_id: pair.pair_id, friend_token: pair.friend_token, push_sub: sub, test: true });
+      start();
+    } catch (e) { alert(e.message); }
+  };
+  const ins = document.getElementById("install");
+  if (ins) ins.onclick = async () => { installPrompt.prompt(); installPrompt = null; ins.remove(); };
+
   document.querySelectorAll("button.qm").forEach(b => b.onclick = async () => {
     const q = document.getElementById("qmsg");
     b.disabled = true;
@@ -246,14 +277,14 @@ async function screenDashboard(pair) {
   };
 
   clearTimeout(pollTimer);
-  pollTimer = setTimeout(start, 30000);
+  pollTimer = setTimeout(start, notifOk ? 30000 : 15000);
 }
 
 async function start() {
   const invite = parseInvite(location.hash);
   const pair = await kvGet("pair").catch(() => null);
   if (pair && !invite) return screenDashboard(pair);
-  if (!standalone) return screenInstall(invite);
+  if (isIOS && !standalone) return screenInstall(invite);
   if (pair && invite) {
     if (!confirm("Replace your current SafeCheck connection with this new invite?")) {
       history.replaceState(null, "", location.pathname); return screenDashboard(pair);
