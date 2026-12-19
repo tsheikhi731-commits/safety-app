@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+
+def serverUrl = project.findProperty('serverUrl') ?: 'https://jhmlhjoqksxdbwocaqgk.supabase.co'
+def friendPage = project.findProperty('friendPage') ?: 'https://example.github.io/safecheck/'
+
+android {
+    namespace 'app.safecheck'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'app.safecheck'
+        minSdk 26
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName "1.0." + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+        buildConfigField 'String', 'SERVER_URL', "\"${serverUrl}\""
+        buildConfigField 'String', 'FRIEND_PAGE', "\"${friendPage}\""
+    }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE_FILE') ?: 'missing.jks')
+            storePassword System.getenv('KEYSTORE_PASSWORD') ?: ''
+            keyAlias 'safecheck'
+            keyPassword System.getenv('KEYSTORE_PASSWORD') ?: ''
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
+    implementation 'androidx.work:work-runtime:2.9.1'
+}

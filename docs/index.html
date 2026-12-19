@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SafeCheck">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#0F766E">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>SafeCheck</title>
+<style>
+  :root { --teal:#0F766E; --red:#B91C1C; --grey:#475569; --bg:#F8FAFC; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:var(--bg); color:#0f172a;
+         padding:max(24px, env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); }
+  h1 { font-size:28px; margin:0 0 2px; }
+  .sub { color:var(--grey); margin:0 0 20px; font-size:15px; }
+  .card { background:#fff; border-radius:16px; padding:16px 18px; margin:12px 0; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .ok { background:#CCFBF1; } .warn { background:#FEF3C7; } .alert { background:#FEE2E2; border:2px solid var(--red); }
+  .big { font-size:20px; font-weight:700; margin:0 0 4px; }
+  button, .btn { display:block; width:100%; border:0; border-radius:14px; padding:16px; margin:10px 0 0; font-size:17px; font-weight:600;
+           background:var(--teal); color:#fff; text-align:center; text-decoration:none; }
+  button.grey, .btn.grey { background:#64748b; } button.red { background:var(--red); }
+  button:disabled { opacity:.5; }
+  ol { padding-left:22px; } li { margin:6px 0; }
+  textarea { width:100%; font-size:15px; border-radius:10px; border:1px solid #cbd5e1; padding:10px; }
+  .muted { color:var(--grey); font-size:14px; }
+  .code { font:600 22px ui-monospace, Menlo, monospace; letter-spacing:1px; }
+  iframe { width:100%; height:260px; border:0; border-radius:12px; margin-top:10px; }
+  .row { display:flex; gap:10px; } .row .btn { flex:1; }
+</style>
+</head>
+<body>
+<h1>SafeCheck</h1>
+<p class="sub">Encrypted safety check-ins</p>
+<div id="app"></div>
+
+<script src="config.js"></script>
+<script src="crypto.js"></script>
+<script>
+const $app = document.getElementById("app");
+const standalone = window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+
+// ---------- tiny IndexedDB store (holds the non-extractable private key) ----------
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("safecheck", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function kvGet(k) { const d = await idb(); return new Promise(r => { const q = d.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(undefined); }); }
+async function kvSet(k, v) { const d = await idb(); return new Promise((r, j) => { const t = d.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = r; t.onerror = () => j(t.error); }); }
+async function kvDel(k) { const d = await idb(); return new Promise(r => { const t = d.transaction("kv", "readwrite"); t.objectStore("kv").delete(k); t.oncomplete = r; }); }
+
+async function api(body) {
+  const r = await fetch(SAFECHECK_SERVER + "/functions/v1/api", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("Server error " + r.status));
+  return j;
+}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+function fmt(t) { return t ? new Date(t).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" }) : "—"; }
+function fmtFull(t) { return t ? new Date(t).toLocaleString([], { weekday:"short", hour:"2-digit", minute:"2-digit" }) : "—"; }
+
+function parseInvite(text) {
+  const m = /p=([0-9a-f-]{36}).*?i=([A-Za-z0-9_-]{20,})/.exec(text || "");
+  return m ? { pair_id: m[1], invite_token: m[2] } : null;
+}
+
+function b64ToU8(b64url) { return scUnb64(b64url); }
+
+async function subscribePush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+    throw new Error("This phone can't receive web alerts. Update to iOS 16.4 or later and open SafeCheck from the Home Screen.");
+  }
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications were not allowed. Turn them on in Settings → Notifications → SafeCheck.");
+  const reg = await navigator.serviceWorker.register("sw.js");
+  await navigator.serviceWorker.ready;
+  const { key } = await api({ action: "vapid_public" });
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
+  return sub.toJSON();
+}
+
+// ---------- screens ----------
+
+function screenInstall(invite) {
+  $app.innerHTML = `
+    <div class="card">
+      <p class="big">Someone wants you as their safety contact</p>
+      <p>You'll get an alert on this phone if they miss a check-in or press SOS. Their location is end-to-end encrypted: only this phone can read it.</p>
+    </div>
+    <div class="card">
+      <p class="big">Set up in 1 minute</p>
+      <ol>
+        <li>Tap <b>Copy invite code</b> below.</li>
+        <li>Tap the <b>Share</b> button <span aria-hidden="true">⬆️</span> in Safari, then <b>Add to Home Screen</b>.</li>
+        <li>Open <b>SafeCheck</b> from your Home Screen and follow the steps there.</li>
+      </ol>
+      ${invite ? `<button id="copy">Copy invite code</button>` : `<p class="muted">Open the invite link your friend sent you.</p>`}
+      <p class="muted">Alerts on iPhone only work from the Home Screen app (iOS 16.4 or later).</p>
+    </div>`;
+  if (invite) document.getElementById("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(location.href); document.getElementById("copy").textContent = "Copied ✓"; }
+    catch { prompt("Copy this invite code:", location.href); }
+  };
+}
+
+function screenJoin(invite) {
+  $app.innerHTML = `
+    <div class="card">
+      <p class="big">Connect to your friend</p>
+      ${invite ? `<p>Invite found ✓</p>` :
+        `<p>Paste the invite code you copied:</p><textarea id="code" rows="3" placeholder="Paste here"></textarea>`}
+      <button id="go">Turn on alerts</button>
+      <p class="muted" id="msg"></p>
+    </div>`;
+  document.getElementById("go").onclick = async (ev) => {
+    const btn = ev.target, msg = document.getElementById("msg");
+    const inv = invite || parseInvite(document.getElementById("code").value);
+    if (!inv) { msg.textContent = "That doesn't look like an invite code."; return; }
+    btn.disabled = true; msg.textContent = "Setting up…";
+    try {
+      const push_sub = await subscribePush();
+      const keys = await scGenerateKeys();
+      const r = await api({ action: "join", pair_id: inv.pair_id, invite_token: inv.invite_token, friend_pub: keys.pub, push_sub });
+      await kvSet("pair", { pair_id: inv.pair_id, friend_token: r.friend_token, owner_name: r.owner_name, pub: keys.pub });
+      await kvSet("key", keys.privateKey);
+      history.replaceState(null, "", location.pathname);
+      start();
+    } catch (e) { btn.disabled = false; msg.textContent = e.message; }
+  };
+}
+
+let pollTimer = null;
+async function screenDashboard(pair) {
+  const key = await kvGet("key");
+  const fp = await scFingerprint(pair.pub);
+  let v;
+  try { v = await api({ action: "friend_view", pair_id: pair.pair_id, friend_token: pair.friend_token }); }
+  catch (e) {
+    $app.innerHTML = `<div class="card warn"><p class="big">Can't reach the server</p><p class="muted">${esc(e.message)}</p><button id="retry">Try again</button></div>`;
+    document.getElementById("retry").onclick = start; return;
+  }
+  const name = esc(v.owner_name || pair.owner_name || "Your friend");
+  let html = "";
+
+  if (v.released) {
+    let loc = null, err = "";
+    try { if (v.payload) loc = JSON.parse(await scOpen(key, v.payload)); else err = "No location was received from their phone."; }
+    catch { err = "Couldn't decrypt the location on this phone."; }
+    const why = v.release_reason === "sos" ? `🆘 ${name} pressed SOS` : `⚠️ ${name} missed a check-in`;
+    html += `<div class="card alert"><p class="big">${why}</p>
+      <p>Alert at ${fmtFull(v.alerted_at)}. Last OK: ${fmtFull(v.last_ok)}.</p>
+      <p><b>Try calling them now.</b> If you think they're in danger, call emergency services (112 in Europe).</p>`;
+    if (loc && loc.lat != null) {
+      const ll = `${loc.lat.toFixed(6)},${loc.lon.toFixed(6)}`;
+      const d = 0.006;
+      html += `<p>Last known location (±${esc(loc.acc)} m), recorded ${fmtFull(loc.t)}${loc.batt != null ? ` · battery ${esc(loc.batt)}%` : ""}</p>
+        <iframe loading="lazy" src="https://www.openstreetmap.org/export/embed.html?bbox=${loc.lon-d},${loc.lat-d},${loc.lon+d},${loc.lat+d}&layer=mapnik&marker=${loc.lat},${loc.lon}"></iframe>
+        <div class="row"><a class="btn" href="https://maps.apple.com/?ll=${ll}&q=${encodeURIComponent((v.owner_name||"Friend"))}">Apple Maps</a>
+        <a class="btn grey" href="https://www.google.com/maps/search/?api=1&query=${ll}">Google Maps</a></div>`;
+    } else {
+      html += `<p class="muted">${esc(err || (loc && loc.err) || "Location unavailable.")}${loc && loc.batt != null ? ` Battery was ${esc(loc.batt)}%.` : ""}</p>`;
+    }
+    html += `</div>`;
+  } else if (v.active) {
+    const overdue = v.next_due && Date.now() > new Date(v.next_due).getTime();
+    html += `<div class="card ${overdue ? "warn" : "ok"}"><p class="big">${overdue ? `Waiting for ${name} to check in…` : `${name} is OK`}</p>
+      <p>Last check-in ${fmt(v.last_ok)}. Next due ${fmt(v.next_due)}.</p>
+      <p class="muted">You'll get an alert if they miss it by ${esc(v.grace_min)} minutes.</p></div>`;
+  } else {
+    html += `<div class="card"><p class="big">${name} has check-ins off</p>
+      <p class="muted">${v.last_ok ? "Last check-in " + fmtFull(v.last_ok) + ". " : ""}You'll still get an alert if they press SOS.</p></div>`;
+  }
+
+  html += `<div class="card"><p class="muted">Safety code — should match ${name}'s app:</p><p class="code">${fp}</p></div>
+    <button class="grey" id="test">Send me a test alert</button>
+    <p class="muted" id="msg"></p>`;
+  $app.innerHTML = html;
+
+  document.getElementById("test").onclick = async () => {
+    const m = document.getElementById("msg");
+    try { const sub = await subscribePush();
+      const r = await api({ action: "friend_push", pair_id: pair.pair_id, friend_token: pair.friend_token, push_sub: sub, test: true });
+      m.textContent = r.push === "sent" ? "Test sent — you should see it in a few seconds." : "Couldn't send: " + r.push;
+    } catch (e) { m.textContent = e.message; }
+  };
+
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(start, 30000);
+}
+
+async function start() {
+  const invite = parseInvite(location.hash);
+  const pair = await kvGet("pair").catch(() => null);
+  if (pair && !invite) return screenDashboard(pair);
+  if (!standalone) return screenInstall(invite);
+  if (pair && invite) {
+    if (!confirm("Replace your current SafeCheck connection with this new invite?")) {
+      history.replaceState(null, "", location.pathname); return screenDashboard(pair);
+    }
+    await kvDel("pair"); await kvDel("key");
+  }
+  screenJoin(invite);
+}
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) start(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+start();
+</script>
+</body>
+</html>
