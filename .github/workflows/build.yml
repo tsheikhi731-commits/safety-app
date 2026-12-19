@@ -6,8 +6,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 jobs:
   apk:
@@ -43,11 +41,12 @@ jobs:
 
   page:
     runs-on: ubuntu-latest
-    environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with: { path: docs }
-      - id: d
-        uses: actions/deploy-pages@v4
+      - name: Publish docs/ to the gh-pages branch
+        run: |
+          cd docs
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name=SafeCheck -c user.email=safecheck@users.noreply.github.com commit -qm "Friend page from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
