@@ -14,6 +14,7 @@ import android.os.Build;
 public final class Scheduler {
     static final String CH_PROMPT = "prompt";
     static final String CH_INFO = "info";
+    static final String CH_MSG = "msg";
     static final int GRACE_MIN = 10; // server alerts friend this long after a missed prompt
 
     static void channels(Context c) {
@@ -27,6 +28,9 @@ public final class Scheduler {
         p.setBypassDnd(true);
         nm.createNotificationChannel(p);
         nm.createNotificationChannel(new NotificationChannel(CH_INFO, "Status", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel m = new NotificationChannel(CH_MSG, "Messages from your friend", NotificationManager.IMPORTANCE_HIGH);
+        m.enableVibration(true);
+        nm.createNotificationChannel(m);
     }
 
     private static PendingIntent pi(Context c, String kind, long due) {

@@ -61,6 +61,27 @@ public final class Crypto {
         return new Sealed(b64(ephRaw), b64(iv), b64(ct));
     }
 
+    /** Owner's own key pair, for messages from the friend. Returns {publicB64, privatePkcs8B64}. */
+    public static String[] newKeyPair() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair kp = kpg.generateKeyPair();
+        return new String[]{ b64(encodePoint((ECPublicKey) kp.getPublic())), b64(kp.getPrivate().getEncoded()) };
+    }
+
+    public static String open(String privPkcs8, String e, String iv, String c) throws Exception {
+        java.security.PrivateKey priv = KeyFactory.getInstance("EC")
+                .generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(unb64(privPkcs8)));
+        byte[] ephRaw = unb64(e);
+        KeyAgreement ka = KeyAgreement.getInstance("ECDH");
+        ka.init(priv);
+        ka.doPhase(decodePoint(ephRaw), true);
+        byte[] key = hkdf(ka.generateSecret(), ephRaw, INFO, 32);
+        Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
+        ci.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, unb64(iv)));
+        return new String(ci.doFinal(unb64(c)), StandardCharsets.UTF_8);
+    }
+
     /** Short code both people compare once, so the server can't swap keys. */
     public static String fingerprint(String friendPub) throws Exception {
         byte[] h = MessageDigest.getInstance("SHA-256").digest(unb64(friendPub));

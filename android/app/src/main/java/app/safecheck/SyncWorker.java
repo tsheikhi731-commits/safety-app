@@ -41,6 +41,15 @@ public class SyncWorker extends Worker {
         WorkManager.getInstance(c).enqueueUniqueWork(q, ExistingWorkPolicy.REPLACE, r);
     }
 
+    static void enqueueMessage(Context c, String text) {
+        OneTimeWorkRequest r = new OneTimeWorkRequest.Builder(SyncWorker.class)
+                .setInputData(new Data.Builder().putString("kind", "msg").putString("text", text).build())
+                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
+                .build();
+        WorkManager.getInstance(c).enqueueUniqueWork("msg-" + System.nanoTime(), ExistingWorkPolicy.KEEP, r);
+    }
+
     @NonNull @Override
     public Result doWork() {
         Context c = getApplicationContext();
@@ -73,6 +82,10 @@ public class SyncWorker extends Worker {
                     if (sealed != null) Api.call(Api.owner(s, "location").put("payload", sealed));
                     break;
                 }
+                case "msg":
+                    Messages.send(c, getInputData().getString("text"));
+                    c.sendBroadcast(new android.content.Intent(MainActivity.REFRESH).setPackage(c.getPackageName()));
+                    break;
                 case "sos": {
                     JSONObject b = Api.owner(s, "sos");
                     JSONObject sealed = Api.seal(s, Loc.snapshot(c, "sos"));
@@ -84,7 +97,7 @@ public class SyncWorker extends Worker {
             }
             return Result.success();
         } catch (Exception e) {
-            if (getRunAttemptCount() > 2 && ("ok".equals(kind) || "sos".equals(kind))) {
+            if (getRunAttemptCount() > 2 && ("ok".equals(kind) || "sos".equals(kind) || "msg".equals(kind))) {
                 Notify.info(c, "Couldn't reach the server", "Still trying. Check your internet connection.");
             }
             return getRunAttemptCount() < 40 ? Result.retry() : Result.failure();

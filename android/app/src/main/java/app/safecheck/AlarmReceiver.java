@@ -11,12 +11,19 @@ public class AlarmReceiver extends BroadcastReceiver {
     static final String PROMPT = "app.safecheck.PROMPT";
     static final String REMIND = "app.safecheck.REMIND";
     static final String OK = "app.safecheck.OK";
+    static final String REPLY = "app.safecheck.REPLY";
 
     @Override
     public void onReceive(Context c, Intent i) {
         Store s = new Store(c);
         String a = i.getAction();
         if (OK.equals(a)) { checkIn(c); return; }
+        if (REPLY.equals(a)) {
+            c.getSystemService(android.app.NotificationManager.class).cancel(Notify.ID_MSG);
+            SyncWorker.enqueueMessage(c, i.getStringExtra("text"));
+            if ("Yes".equals(i.getStringExtra("text"))) checkIn(c);
+            return;
+        }
         if (!s.active()) return;
         long due = i.getLongExtra("due", 0);
         if (due != s.nextDue()) return; // stale alarm from an older schedule

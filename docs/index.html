@@ -30,6 +30,9 @@
   .code { font:600 22px ui-monospace, Menlo, monospace; letter-spacing:1px; }
   iframe { width:100%; height:260px; border:0; border-radius:12px; margin-top:10px; }
   .row { display:flex; gap:10px; } .row .btn { flex:1; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; } .grid button { margin:0; padding:13px 8px; font-size:15px; }
+  button.dark { background:#334155; }
+  .msg { padding:8px 0; border-top:1px solid #e2e8f0; font-size:15px; } .msg.me { color:var(--grey); }
 </style>
 </head>
 <body>
@@ -143,6 +146,21 @@ function screenJoin(invite) {
   };
 }
 
+async function syncMessages(pair, key) {
+  const cache = (await kvGet("msgs")) || [];
+  const after = cache.length ? cache[cache.length - 1].id : 0;
+  const r = await api({ action: "friend_messages", pair_id: pair.pair_id, friend_token: pair.friend_token, after });
+  for (const m of r.messages || []) {
+    try {
+      const plain = JSON.parse(await scOpen(key, m.sender === "friend" ? m.sealed.self : m.sealed.to));
+      cache.push({ id: m.id, from: m.sender, m: plain.m, t: plain.t || m.created_at, loc: plain.loc });
+    } catch { cache.push({ id: m.id, from: m.sender, m: "(couldn't decrypt)", t: m.created_at }); }
+  }
+  const out = cache.slice(-60);
+  await kvSet("msgs", out);
+  return out;
+}
+
 let pollTimer = null;
 async function screenDashboard(pair) {
   const key = await kvGet("key");
@@ -188,7 +206,36 @@ async function screenDashboard(pair) {
   html += `<div class="card"><p class="muted">Safety code — should match ${name}'s app:</p><p class="code">${fp}</p></div>
     <button class="grey" id="test">Send me a test alert</button>
     <p class="muted" id="msg"></p>`;
+
+  // ---- quick messages ----
+  const PRESETS = ["Okay?","Yes","No","Help","Police","Where?","Come","Battery low","Stay where you are","Home safe"];
+  let msgs = await syncMessages(pair, key).catch(() => null) || (await kvGet("msgs")) || [];
+  html += `<div class="card"><p class="big">Quick messages</p>`;
+  if (!v.owner_pub) {
+    html += `<p class="muted">${name} needs to open their SafeCheck app once to turn on messages.</p>`;
+  } else {
+    html += `<div class="grid">${PRESETS.map(m => `<button class="qm ${m==="Help"||m==="Police"?"red":m==="Home safe"||m==="Yes"?"":"dark"}" data-m="${esc(m)}">${esc(m)}</button>`).join("")}</div>
+      <p class="muted" id="qmsg"></p>`;
+  }
+  html += msgs.slice(-10).reverse().map(m => {
+    const who = m.from === "friend" ? "You" : name;
+    let line = `<div class="msg ${m.from === "friend" ? "me" : ""}"><b>${who}</b> · ${fmt(m.t)}: ${esc(m.m)}`;
+    if (m.loc && m.loc.lat != null) line += ` · <a href="https://maps.apple.com/?ll=${m.loc.lat},${m.loc.lon}">📍 map</a>`;
+    return line + `</div>`;
+  }).join("") + `</div>`;
   $app.innerHTML = html;
+
+  document.querySelectorAll("button.qm").forEach(b => b.onclick = async () => {
+    const q = document.getElementById("qmsg");
+    b.disabled = true;
+    try {
+      const plain = JSON.stringify({ m: b.dataset.m, t: Date.now() });
+      const sealed = { to: await scSeal(v.owner_pub, plain), self: await scSeal(pair.pub, plain) };
+      await api({ action: "send_friend", pair_id: pair.pair_id, friend_token: pair.friend_token, sealed });
+      q.textContent = "Sent: " + b.dataset.m;
+      setTimeout(start, 600);
+    } catch (e) { q.textContent = "Couldn't send: " + e.message; b.disabled = false; }
+  });
 
   document.getElementById("test").onclick = async () => {
     const m = document.getElementById("msg");
@@ -211,7 +258,7 @@ async function start() {
     if (!confirm("Replace your current SafeCheck connection with this new invite?")) {
       history.replaceState(null, "", location.pathname); return screenDashboard(pair);
     }
-    await kvDel("pair"); await kvDel("key");
+    await kvDel("pair"); await kvDel("key"); await kvDel("msgs");
   }
   screenJoin(invite);
 }

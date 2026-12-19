@@ -9,6 +9,7 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         Store s = new Store(c);
+        InboxService.start(c);
         if (!s.active()) return;
         long due = s.nextDue();
         long now = System.currentTimeMillis();

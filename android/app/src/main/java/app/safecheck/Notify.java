@@ -7,7 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 
 final class Notify {
-    static final int ID_PROMPT = 1, ID_INFO = 2;
+    static final int ID_PROMPT = 1, ID_INFO = 2, ID_SERVICE = 3, ID_MSG = 4;
 
     private static PendingIntent openApp(Context c) {
         return PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class),
@@ -42,6 +42,28 @@ final class Notify {
                 .setAutoCancel(true)
                 .build();
         c.getSystemService(NotificationManager.class).notify(ID_INFO, n);
+    }
+
+    static void message(Context c, String text, boolean question) {
+        Scheduler.channels(c);
+        Notification.Builder b = new Notification.Builder(c, Scheduler.CH_MSG)
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentTitle("SafeCheck message")
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setContentIntent(openApp(c))
+                .setAutoCancel(true);
+        if (question) {
+            int rc = 20;
+            for (String r : new String[]{"Yes", "No", "Help"}) {
+                PendingIntent pi = PendingIntent.getBroadcast(c, rc++,
+                        new Intent(c, AlarmReceiver.class).setAction(AlarmReceiver.REPLY).putExtra("text", r),
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                b.addAction(new Notification.Action.Builder(null, r, pi).build());
+            }
+        }
+        c.getSystemService(NotificationManager.class).notify(ID_MSG, b.build());
     }
 
     static void clearPrompt(Context c) {

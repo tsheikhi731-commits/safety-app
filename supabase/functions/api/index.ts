@@ -65,13 +65,13 @@ function validPayload(x: any) {
     x.e.length < 200 && x.iv.length < 40 && x.c.length < 4000;
 }
 
-async function push(p: any, title: string, body: string) {
+async function push(p: any, title: string, body: string, extra: Record<string, unknown> = {}) {
   if (!p.push_sub) return "no-subscription";
   await cfg();
   try {
     await webpush.sendNotification(
       p.push_sub,
-      JSON.stringify({ title, body, tag: "safecheck-" + p.id }),
+      JSON.stringify({ title, body, tag: "safecheck-" + p.id, ...extra }),
       { TTL: 3600, urgency: "high" },
     );
     return "sent";
@@ -135,6 +135,7 @@ Deno.serve(async (req) => {
         const owner_name = String(b.owner_name ?? "Your friend").slice(0, 40);
         const { data, error } = await db.from("pairs").insert({
           owner_name,
+          owner_pub: typeof b.owner_pub === "string" && b.owner_pub.length < 200 ? b.owner_pub : null,
           owner_token_hash: await sha256(owner_token),
           invite_token_hash: await sha256(invite_token),
         }).select("id").single();
@@ -228,13 +229,64 @@ Deno.serve(async (req) => {
         const p = await friendAuth(b);
         if (!p) return json({ error: "unauthorized" }, 401);
         return json({
-          owner_name: p.owner_name, active: p.active, last_ok: p.last_ok, next_due: p.next_due,
+          owner_name: p.owner_name, owner_pub: p.owner_pub, active: p.active, last_ok: p.last_ok, next_due: p.next_due,
           grace_min: p.grace_min, released: p.released, release_reason: p.release_reason,
           alerted_at: p.alerted_at,
           // The encrypted location is only handed out after a missed check-in or SOS.
           payload: p.released ? p.payload : null,
           payload_at: p.released ? p.payload_at : null,
         });
+      }
+
+      // ---- quick messages (end-to-end encrypted; server stores only ciphertext) ----
+      case "owner_key": {
+        const p = await ownerAuth(b);
+        if (!p) return json({ error: "unauthorized" }, 401);
+        if (typeof b.owner_pub !== "string" || b.owner_pub.length > 200) return json({ error: "bad key" }, 400);
+        await db.from("pairs").update({ owner_pub: b.owner_pub }).eq("id", p.id);
+        return json({ ok: true });
+      }
+
+      case "send_owner":
+      case "send_friend": {
+        const fromOwner = b.action === "send_owner";
+        const p = fromOwner ? await ownerAuth(b) : await friendAuth(b);
+        if (!p) return json({ error: "unauthorized" }, 401);
+        if (!b.sealed || !validPayload(b.sealed.to) || !validPayload(b.sealed.self)) return json({ error: "bad message" }, 400);
+        const { data, error } = await db.from("messages")
+          .insert({ pair_id: p.id, sender: fromOwner ? "owner" : "friend", sealed: b.sealed })
+          .select("id").single();
+        if (error) throw error;
+        let pushed = "n/a";
+        if (fromOwner) {
+          // The phone's service worker decrypts `sealed` locally to show the text.
+          pushed = await push(p, p.owner_name || "SafeCheck", "New message", { kind: "msg", sealed: b.sealed.to });
+        }
+        return json({ ok: true, id: data.id, push: pushed });
+      }
+
+      case "owner_inbox": {
+        // Long poll: waits up to ~25 s for a new message from the friend.
+        const p = await ownerAuth(b);
+        if (!p) return json({ error: "unauthorized" }, 401);
+        const after = Number(b.after) || 0;
+        const deadline = Date.now() + Math.min(Number(b.wait) || 0, 25) * 1000;
+        while (true) {
+          const { data } = await db.from("messages").select("id,sender,sealed,created_at")
+            .eq("pair_id", p.id).gt("id", after).order("id").limit(100);
+          if ((data && data.some((m) => m.sender === "friend")) || Date.now() >= deadline) {
+            return json({ messages: data ?? [] });
+          }
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      }
+
+      case "friend_messages": {
+        const p = await friendAuth(b);
+        if (!p) return json({ error: "unauthorized" }, 401);
+        const { data } = await db.from("messages").select("id,sender,sealed,created_at")
+          .eq("pair_id", p.id).gt("id", Number(b.after) || 0).order("id").limit(100);
+        return json({ messages: data ?? [] });
       }
 
       default:

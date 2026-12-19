@@ -35,6 +35,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
+    static final String REFRESH = "app.safecheck.REFRESH";
+    private final android.content.BroadcastReceiver refresher = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context c, Intent i) { render(); }
+    };
     private static final int TEAL = 0xFF0F766E, RED = 0xFFB91C1C, GREY = 0xFF475569, BG = 0xFFF8FAFC;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -61,6 +65,16 @@ public class MainActivity extends Activity {
         super.onResume();
         render();
         if (s.pairId() != null) refreshFriend(false);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(refresher, new android.content.IntentFilter(REFRESH), RECEIVER_NOT_EXPORTED);
+        else registerReceiver(refresher, new android.content.IntentFilter(REFRESH));
+        InboxService.start(this);
+        io.execute(() -> { try { Messages.ensureKeys(this); } catch (Exception ignored) { } });
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        try { unregisterReceiver(refresher); } catch (Exception ignored) { }
     }
 
     // ---------- UI ----------
@@ -193,11 +207,55 @@ public class MainActivity extends Activity {
                 ui.post(() -> toast("sent".equals(res) ? "Test alert sent to " + fn : "Couldn't deliver: " + res));
             } catch (Exception e) { ui.post(() -> toast("Couldn't reach the server")); }
         }));
+        gap(20);
+        messagesSection(fn);
         gap(16);
         permissionsSection();
         gap(24);
         small("Pair with a different friend", v -> confirm("Start over?",
                 "This removes the current pairing. You'll need to send a new invite.", () -> { stopAll(); s.clear(); render(); }));
+    }
+
+    private void messagesSection(String fn) {
+        text("Quick messages (encrypted)", 18, Color.BLACK, true);
+        LinearLayout row = null;
+        for (int i = 0; i < Messages.PRESETS.length; i++) {
+            if (i % 2 == 0) row = row();
+            String m = Messages.PRESETS[i];
+            Button b = new Button(this);
+            b.setText(m);
+            int col = ("Help".equals(m) || "Police".equals(m)) ? RED : ("Home safe".equals(m) || "Yes".equals(m)) ? TEAL : 0xFF334155;
+            style(b, col);
+            b.setTextSize(15);
+            b.setOnClickListener(v -> {
+                v.setEnabled(false);
+                io.execute(() -> {
+                    try {
+                        Messages.send(this, m);
+                        ui.post(() -> { toast("Sent: " + m); render(); });
+                    } catch (Exception e) {
+                        SyncWorker.enqueueMessage(this, m); // retry in the background
+                        ui.post(() -> { v.setEnabled(true); toast("No connection — will send when online"); });
+                    }
+                });
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1);
+            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            row.addView(b, lp);
+        }
+        text("Help and Police also send your location.", 13, GREY, false);
+        org.json.JSONArray h = s.history();
+        if (h.length() > 0) {
+            gap(8);
+            DateFormat tf = DateFormat.getTimeInstance(DateFormat.SHORT);
+            for (int i = h.length() - 1; i >= Math.max(0, h.length() - 10); i--) {
+                JSONObject m = h.optJSONObject(i);
+                if (m == null) continue;
+                boolean me = "me".equals(m.optString("from"));
+                text((me ? "You" : fn) + " · " + tf.format(new Date(m.optLong("t"))) + ":  " + m.optString("m"),
+                        15, me ? GREY : Color.BLACK, !me);
+            }
+        }
     }
 
     private void permissionsSection() {
@@ -240,6 +298,7 @@ public class MainActivity extends Activity {
                                 .setMessage((fn == null ? "Your friend" : fn) + " is connected. Compare the safety code with her screen once.")
                                 .setPositiveButton("OK", null).show();
                         render();
+                        InboxService.start(this);
                     });
                 } else if (loud) ui.post(() -> toast("Not joined yet"));
             } catch (Exception e) {
