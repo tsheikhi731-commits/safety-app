@@ -146,7 +146,7 @@ Deno.serve(async (req) => {
         const p = await ownerAuth(b);
         if (!p) return json({ error: "unauthorized" }, 401);
         return json({
-          joined: !!p.friend_pub, friend_pub: p.friend_pub, push_ready: !!p.push_sub,
+          joined: !!p.friend_pub, friend_pub: p.friend_pub, friend_name: p.friend_name, push_ready: !!p.push_sub,
           active: p.active, next_due: p.next_due, released: p.released,
         });
       }
@@ -189,6 +189,15 @@ Deno.serve(async (req) => {
         return json({ ok: true, push: await release({ ...p, alerted_at: null }, "sos") });
       }
 
+      case "owner_test": {
+        // Harmless test notification from the owner's app; does not release the location.
+        const p = await ownerAuth(b);
+        if (!p) return json({ error: "unauthorized" }, 401);
+        if (!p.friend_pub) return json({ error: "No friend connected yet" }, 400);
+        return json({ ok: true, push: await push(p, "SafeCheck test from " + (p.owner_name || "your friend"),
+          "This is only a test. No action needed.") });
+      }
+
       // ---- friend (the person who gets alerts) ----
       case "join": {
         const p = await getPair(b.pair_id);
@@ -200,6 +209,7 @@ Deno.serve(async (req) => {
         await db.from("pairs").update({
           friend_pub: b.friend_pub,
           friend_token_hash: await sha256(friend_token),
+          friend_name: String(b.friend_name ?? "").trim().slice(0, 40) || null,
           invite_token_hash: null, // single use
           push_sub: b.push_sub ?? null,
         }).eq("id", p.id);

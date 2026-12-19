@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         render();
-        if (s.pairId() != null && s.friendPub() == null) refreshFriend();
+        if (s.pairId() != null) refreshFriend(false);
     }
 
     // ---------- UI ----------
@@ -112,7 +112,15 @@ public class MainActivity extends Activity {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("invite", s.inviteLink()));
             toast("Copied");
         });
-        button("I've sent it — check if she joined", GREY, v -> refreshFriend());
+        button("I've sent it — check if she joined", GREY, v -> refreshFriend(true));
+        text("Status: waiting — your friend hasn't joined yet.", 15, 0xFFB45309, true);
+        gap(16);
+        button("🆘  SOS — alert my friend now", RED, v -> new AlertDialog.Builder(this)
+                .setTitle("SOS isn't active yet")
+                .setMessage("Nobody would receive it: your friend hasn't joined. Once she opens the invite and turns on alerts, "
+                        + "this button sends her an alert with your location. You can then also send a harmless test alert.")
+                .setPositiveButton("OK", null).show());
+        text("SOS starts working as soon as your friend joins.", 13, GREY, false);
         gap(16);
         permissionsSection();
         gap(24);
@@ -120,6 +128,11 @@ public class MainActivity extends Activity {
     }
 
     private void renderMain() {
+        String fn = s.friendName() == null ? "your friend" : s.friendName();
+        card("Joined: " + fn + " ✓",
+                s.friendAlertsOn() ? "Alerts are ON on her phone." : "⚠️ Alerts are OFF on her phone. Ask her to open SafeCheck and allow notifications.",
+                s.friendAlertsOn() ? 0xFFCCFBF1 : 0xFFFEF3C7);
+        gap(12);
         // Safety code
         try {
             text("Safety code: " + Crypto.fingerprint(s.friendPub()), 16, Color.BLACK, true);
@@ -173,6 +186,13 @@ public class MainActivity extends Activity {
                     SyncWorker.enqueue(this, "sos");
                     toast("Sending SOS…");
                 }));
+        button("Send " + fn + " a test alert", GREY, v -> io.execute(() -> {
+            try {
+                JSONObject r = Api.call(Api.owner(s, "owner_test"));
+                String res = r.optString("push");
+                ui.post(() -> toast("sent".equals(res) ? "Test alert sent to " + fn : "Couldn't deliver: " + res));
+            } catch (Exception e) { ui.post(() -> toast("Couldn't reach the server")); }
+        }));
         gap(16);
         permissionsSection();
         gap(24);
@@ -206,16 +226,24 @@ public class MainActivity extends Activity {
                 .putExtra(Intent.EXTRA_TEXT, msg), "Send invite"));
     }
 
-    private void refreshFriend() {
+    private void refreshFriend(boolean loud) {
         io.execute(() -> {
             try {
                 JSONObject r = Api.call(Api.owner(s, "owner_status"));
                 if (r.optBoolean("joined")) {
+                    boolean isNew = s.friendPub() == null;
                     s.setFriendPub(r.getString("friend_pub"));
-                    ui.post(() -> { toast("Your friend is connected"); render(); });
-                } else ui.post(() -> toast("Not joined yet"));
+                    String fn = r.isNull("friend_name") ? null : r.optString("friend_name", null);
+                    s.setFriend(fn, r.optBoolean("push_ready"));
+                    ui.post(() -> {
+                        if (isNew) new AlertDialog.Builder(this).setTitle("Your friend joined ✓")
+                                .setMessage((fn == null ? "Your friend" : fn) + " is connected. Compare the safety code with her screen once.")
+                                .setPositiveButton("OK", null).show();
+                        render();
+                    });
+                } else if (loud) ui.post(() -> toast("Not joined yet"));
             } catch (Exception e) {
-                ui.post(() -> toast("Couldn't reach the server"));
+                if (loud) ui.post(() -> toast("Couldn't reach the server"));
             }
         });
     }

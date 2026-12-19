@@ -116,6 +116,9 @@ function screenJoin(invite) {
   $app.innerHTML = `
     <div class="card">
       <p class="big">Connect to your friend</p>
+      <p>Your name (your friend will see it):</p>
+      <input id="fname" type="text" maxlength="40" autocomplete="given-name" placeholder="e.g. Sara"
+        style="width:100%;font-size:17px;border-radius:10px;border:1px solid #cbd5e1;padding:12px;margin-bottom:10px">
       ${invite ? `<p>Invite found ✓</p>` :
         `<p>Paste the invite code you copied:</p><textarea id="code" rows="3" placeholder="Paste here"></textarea>`}
       <button id="go">Turn on alerts</button>
@@ -125,11 +128,13 @@ function screenJoin(invite) {
     const btn = ev.target, msg = document.getElementById("msg");
     const inv = invite || parseInvite(document.getElementById("code").value);
     if (!inv) { msg.textContent = "That doesn't look like an invite code."; return; }
+    const friend_name = document.getElementById("fname").value.trim();
+    if (!friend_name) { msg.textContent = "Please enter your name."; return; }
     btn.disabled = true; msg.textContent = "Setting up…";
     try {
       const push_sub = await subscribePush();
       const keys = await scGenerateKeys();
-      const r = await api({ action: "join", pair_id: inv.pair_id, invite_token: inv.invite_token, friend_pub: keys.pub, push_sub });
+      const r = await api({ action: "join", pair_id: inv.pair_id, invite_token: inv.invite_token, friend_pub: keys.pub, push_sub, friend_name });
       await kvSet("pair", { pair_id: inv.pair_id, friend_token: r.friend_token, owner_name: r.owner_name, pub: keys.pub });
       await kvSet("key", keys.privateKey);
       history.replaceState(null, "", location.pathname);

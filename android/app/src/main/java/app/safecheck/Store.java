@@ -13,6 +13,9 @@ public final class Store {
     public String ownerToken() { return p.getString("owner_token", null); }
     public String inviteLink() { return p.getString("invite_link", null); }
     public String friendPub() { return p.getString("friend_pub", null); }
+    public String friendName() { return p.getString("friend_name", null); }
+    public boolean friendAlertsOn() { return p.getBoolean("friend_push", false); }
+    public void setFriend(String name, boolean pushOn) { p.edit().putString("friend_name", name).putBoolean("friend_push", pushOn).apply(); }
     public String name() { return p.getString("name", ""); }
     public boolean active() { return p.getBoolean("active", false); }
     public int intervalMin() { return p.getInt("interval", 30); }
@@ -23,7 +26,7 @@ public final class Store {
     public void savePair(String id, String owner, String link, String name) {
         p.edit().putString("pair_id", id).putString("owner_token", owner)
                 .putString("invite_link", link).putString("name", name)
-                .remove("friend_pub").putBoolean("active", false).apply();
+                .remove("friend_pub").remove("friend_name").remove("friend_push").putBoolean("active", false).apply();
     }
     public void setFriendPub(String k) { p.edit().putString("friend_pub", k).apply(); }
     public void setActive(boolean a) { p.edit().putBoolean("active", a).apply(); }
