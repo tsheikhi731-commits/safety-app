@@ -42,7 +42,9 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     static final String REFRESH = "app.safecheck.REFRESH";
-    private static final int TEAL = 0xFF0F766E, RED = 0xFFB91C1C, GREY = 0xFF475569, DARK = 0xFF334155, BG = 0xFFF8FAFC;
+    private static final int TEAL = 0xFF0F766E, RED = 0xFFB91C1C, DARK = 0xFF334155;
+    private int BG = 0xFFF8FAFC, GREY = 0xFF475569, TXT = Color.BLACK;
+    private boolean night;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Store s;
@@ -70,9 +72,13 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
+        if (Build.VERSION.SDK_INT >= 29) setTheme(android.R.style.Theme_DeviceDefault_DayNight);
         super.onCreate(b);
         s = new Store(this);
         Scheduler.channels(this);
+        night = Build.VERSION.SDK_INT >= 29 && (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if (night) { BG = 0xFF0B1220; GREY = 0xFF94A3B8; TXT = 0xFFF1F5F9; }
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
         root = new LinearLayout(this);
@@ -81,6 +87,8 @@ public class MainActivity extends Activity {
         root.setPadding(p, dp(32), p, p);
         sv.addView(root);
         setContentView(sv);
+        if (getActionBar() != null) getActionBar().hide();
+        getWindow().setStatusBarColor(BG);
         takeInvite(getIntent());
     }
 
@@ -113,7 +121,7 @@ public class MainActivity extends Activity {
 
     private void render() {
         root.removeAllViews();
-        text("SafeCheck", 28, Color.BLACK, true);
+        text("SafeCheck", 28, TXT, true);
         text("Look out for each other — encrypted", 15, GREY, false);
         gap(12);
         if (!s.paired()) renderSetup();
@@ -122,7 +130,7 @@ public class MainActivity extends Activity {
     }
 
     private void renderSetup() {
-        text("Your name", 16, Color.BLACK, true);
+        text("Your name", 16, TXT, true);
         EditText name = new EditText(this);
         name.setHint("e.g. Atoo");
         name.setText(s.myName());
@@ -214,7 +222,7 @@ public class MainActivity extends Activity {
             if (o.optBoolean("released")) {
                 boolean sos = "sos".equals(o.optString("release_reason"));
                 String mid = o.optString("id");
-                card((sos ? "🆘 " + nm + " sent SOS" : "⚠️ " + nm + " missed a check-in"), "Tap to see their location.", 0xFFFEE2E2)
+                personCard(nm, (sos ? "🆘 Sent SOS" : "⚠️ Missed a check-in") + " — tap to see location", RED, 0xFFFEE2E2)
                         .setOnClickListener(v -> startActivity(new Intent(this, AlertActivity.class)
                                 .putExtra("type", sos ? "sos" : "missed").putExtra("member", mid).putExtra("name", nm)));
             } else {
@@ -224,7 +232,8 @@ public class MainActivity extends Activity {
                 else st = "Check-ins off" + (!o.isNull("last_ok") ? " · last OK " + time(o.optString("last_ok")) : "");
                 if ("web".equals(o.optString("platform")) && !o.optBoolean("push_ready"))
                     st += "\n⚠️ Alerts are OFF on their device — ask them to allow notifications.";
-                card("👤 " + nm, st, 0xFFE0F2FE);
+                int col = !o.optBoolean("active") ? 0xFF94A3B8 : 0xFF16A34A;
+                personCard(nm, st, col, 0xFFE0F2FE);
             }
         }
         if (s.members().length() < 5) {
@@ -266,14 +275,16 @@ public class MainActivity extends Activity {
                     on + " won't be alerted if something happens.", () -> { stopCheckins(); render(); }));
         }
         gap(10);
-        Button sos = button("🆘  SOS — alert " + on + " now", RED, v -> confirm("Send SOS?",
-                on + " gets a full-screen alarm right now with your location.", this::sendSos));
-        sos.setMinHeight(dp(72));
-        sos.setTextSize(20);
+        String sosLabel = "🆘  Hold for SOS";
+        Button sos = button(sosLabel, RED, null);
+        sos.setMinHeight(dp(84));
+        sos.setTextSize(22);
+        holdToSos(sos, sosLabel);
+        text("Alerts " + on + " with a full-screen alarm and your location.", 13, GREY, false).setGravity(Gravity.CENTER);
 
         // ---- messages ----
         gap(16);
-        text("Messages (encrypted)", 18, Color.BLACK, true);
+        text("Messages (encrypted)", 18, TXT, true);
         LinearLayout row = null;
         for (int i = 0; i < Events.PRESETS.length; i++) {
             if (i % 2 == 0) row = row();
@@ -317,7 +328,7 @@ public class MainActivity extends Activity {
             if (m == null) continue;
             boolean me = "me".equals(m.optString("from"));
             TextView tv = text((me ? "You" : m.optString("from")) + " · " + tf.format(new Date(m.optLong("t"))) + ":  " + m.optString("m")
-                    + (m.has("loc") ? "  📍" : ""), 15, me ? GREY : Color.BLACK, !me);
+                    + (m.has("loc") ? "  📍" : ""), 15, me ? GREY : TXT, !me);
             JSONObject loc = m.optJSONObject("loc");
             if (loc != null && loc.has("lat")) tv.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
                     Uri.parse("geo:" + loc.optDouble("lat") + "," + loc.optDouble("lon") + "?q=" + loc.optDouble("lat") + "," + loc.optDouble("lon")))));
@@ -326,7 +337,7 @@ public class MainActivity extends Activity {
         // ---- settings ----
         gap(18);
         try {
-            text("Safety codes — compare once with each person:", 15, Color.BLACK, true);
+            text("Safety codes — compare once with each person:", 15, TXT, true);
             text("You: " + Crypto.fingerprint(s.myPub()), 14, GREY, false);
             for (JSONObject o : s.others()) text(o.optString("name") + ": " + Crypto.fingerprint(o.optString("pub")), 14, GREY, false);
         } catch (Exception ignored) { }
@@ -438,12 +449,8 @@ public class MainActivity extends Activity {
 
     private void aboutSection() {
         gap(14);
-        text("About your data", 15, Color.BLACK, true);
-        text("• Locations and messages are end-to-end encrypted on your device. The server can't read them.
-• Only each person's latest location is kept; it's replaced every time.
-• Messages and alerts are deleted automatically after 30 days.
-• Saved in plain form: names, check-in times and settings, and when alerts happened.
-• Never saved: private keys, phone numbers, contacts.", 13, GREY, false);
+        text("About your data", 15, TXT, true);
+        text("• Locations and messages are end-to-end encrypted on your device. The server can't read them.\n• Only each person's latest location is kept; it's replaced every time.\n• Messages and alerts are deleted automatically after 30 days.\n• Saved in plain form: names, check-in times and settings, and when alerts happened.\n• Never saved: private keys, phone numbers, contacts.", 13, GREY, false);
     }
 
     private void permissionsSection() {
@@ -528,10 +535,10 @@ public class MainActivity extends Activity {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(16), dp(12), dp(16), dp(12));
         GradientDrawable d = new GradientDrawable();
-        d.setColor(bg); d.setCornerRadius(dp(14));
+        d.setColor(night ? darken(bg) : bg); d.setCornerRadius(dp(18));
         c.setBackground(d);
         TextView a = new TextView(this);
-        a.setText(title); a.setTextSize(18); a.setTypeface(Typeface.DEFAULT_BOLD); a.setTextColor(Color.BLACK);
+        a.setText(title); a.setTextSize(18); a.setTypeface(Typeface.DEFAULT_BOLD); a.setTextColor(TXT);
         TextView b = new TextView(this);
         b.setText(body); b.setTextSize(15); b.setTextColor(GREY);
         c.addView(a); c.addView(b);
@@ -541,10 +548,82 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    /** Dark-mode version of a light card colour. */
+    private int darken(int c) {
+        switch (c) {
+            case 0xFFFEE2E2: return 0xFF4C1515;
+            case 0xFFCCFBF1: return 0xFF0F3D38;
+            case 0xFFE0F2FE: return 0xFF132B42;
+            case 0xFFFEF3C7: return 0xFF433410;
+            default: return 0xFF1E293B;
+        }
+    }
+
+    /** A person row: coloured avatar with their initial, name and status. */
+    private LinearLayout personCard(String name, String status, int statusColor, int bg) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(dp(14), dp(12), dp(14), dp(12));
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(night ? darken(bg) : bg); d.setCornerRadius(dp(18));
+        c.setBackground(d);
+        TextView av = new TextView(this);
+        av.setText(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase());
+        av.setTextColor(Color.WHITE); av.setTextSize(20); av.setTypeface(Typeface.DEFAULT_BOLD); av.setGravity(Gravity.CENTER);
+        GradientDrawable ad = new GradientDrawable();
+        ad.setShape(GradientDrawable.OVAL); ad.setColor(statusColor);
+        ad.setStroke(dp(3), night ? 0xFF0B1220 : Color.WHITE);
+        av.setBackground(ad);
+        c.addView(av, new LinearLayout.LayoutParams(dp(50), dp(50)));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(14), 0, 0, 0);
+        TextView a = new TextView(this);
+        a.setText(name); a.setTextSize(18); a.setTypeface(Typeface.DEFAULT_BOLD); a.setTextColor(TXT);
+        TextView b = new TextView(this);
+        b.setText(status); b.setTextSize(14); b.setTextColor(GREY);
+        col.addView(a); col.addView(b);
+        c.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        root.addView(c, lp);
+        return c;
+    }
+
+    /** SOS that only fires after holding for 1.5 s, so it can't go off by accident. */
+    private void holdToSos(Button b, String label) {
+        Runnable fire = () -> {
+            b.setText(label);
+            android.os.Vibrator vb = getSystemService(android.os.Vibrator.class);
+            if (vb != null) vb.vibrate(android.os.VibrationEffect.createOneShot(300, 255));
+            sendSos();
+        };
+        b.setOnTouchListener((v, e) -> {
+            switch (e.getAction()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    b.setText("Keep holding…");
+                    ui.postDelayed(fire, 1500);
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                    if (e.getEventTime() - e.getDownTime() < 1500) toast("Press and hold for 1.5 seconds to send SOS");
+                    // fall through
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    ui.removeCallbacks(fire);
+                    b.setText(label);
+                    v.performClick();
+                    return true;
+            }
+            return false;
+        });
+        b.setOnClickListener(v -> { });
+    }
+
     private void style(Button b, int color) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(color); d.setCornerRadius(dp(14));
+        d.setColor(color); d.setCornerRadius(dp(16));
         b.setBackground(d);
+        b.setStateListAnimator(null);
         b.setTextColor(Color.WHITE);
         b.setTextSize(17);
         b.setAllCaps(false);

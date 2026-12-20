@@ -10,26 +10,39 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>SafeCheck</title>
 <style>
-  :root { --teal:#0F766E; --red:#B91C1C; --grey:#475569; --dark:#334155; --bg:#F8FAFC; }
+  :root { --teal:#0F766E; --red:#B91C1C; --grey:#475569; --dark:#334155; --bg:#F8FAFC; --card:#fff; --txt:#0f172a;
+          --ok:#CCFBF1; --warn:#FEF3C7; --info:#E0F2FE; --off:#E2E8F0; --alert:#FEE2E2; --line:#e2e8f0; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0B1220; --card:#162032; --txt:#F1F5F9; --grey:#94A3B8; --ok:#0F3D38; --warn:#433410; --info:#132B42; --off:#1E293B; --alert:#4C1515; --line:#1e293b; }
+    input, textarea { background:#0f172a !important; color:var(--txt); border-color:#334155 !important; }
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font:17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:#0f172a;
+  body { margin:0; font:17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--txt);
          padding:max(22px, env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom)); max-width:640px; margin:0 auto; }
   h1 { font-size:27px; margin:0; } .sub { color:var(--grey); margin:0 0 14px; font-size:15px; }
-  .card { background:#fff; border-radius:16px; padding:14px 16px; margin:10px 0; box-shadow:0 1px 3px rgba(0,0,0,.08); }
-  .ok { background:#CCFBF1; } .warn { background:#FEF3C7; } .info { background:#E0F2FE; } .off { background:#E2E8F0; }
-  .alert { background:#FEE2E2; border:2px solid var(--red); }
+  .card { background:var(--card); border-radius:20px; padding:14px 16px; margin:10px 0; box-shadow:0 2px 10px rgba(0,0,0,.06); }
+  .ok { background:var(--ok); } .warn { background:var(--warn); } .info { background:var(--info); } .off { background:var(--off); }
+  .alert { background:var(--alert); border:2px solid var(--red); }
+  .person { display:flex; align-items:center; gap:14px; }
+  .av { width:50px; height:50px; flex:none; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:700; font-size:20px;
+        border:3px solid var(--card); box-shadow:0 0 0 2px var(--line); }
+  .av.green { background:#16A34A; } .av.grey { background:#94A3B8; } .av.red { background:var(--red); animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { transform:scale(1.08); } }
+  #sos { position:relative; overflow:hidden; user-select:none; -webkit-user-select:none; touch-action:none; font-size:22px; padding:24px; }
+  #sos .fill { position:absolute; inset:0; width:0; background:rgba(255,255,255,.28); }
+  #sos.holding .fill { width:100%; transition:width 1.5s linear; }
   .big { font-size:19px; font-weight:700; margin:0 0 4px; }
   button, .btn { display:block; width:100%; border:0; border-radius:14px; padding:15px; margin:8px 0 0; font-size:17px; font-weight:600;
     background:var(--teal); color:#fff; text-align:center; text-decoration:none; font-family:inherit; cursor:pointer; }
   button.grey, .btn.grey { background:#64748b; } button.red, .btn.red { background:var(--red); } button.dark { background:var(--dark); }
   button.huge { font-size:21px; padding:20px; } button.sel { outline:3px solid #0f172a; }
   button:disabled { opacity:.5; }
-  input, textarea { width:100%; font:inherit; font-size:16px; border-radius:12px; border:1px solid #cbd5e1; padding:12px; background:#fff; }
+  input, textarea { width:100%; font:inherit; font-size:16px; border-radius:12px; border:1px solid #cbd5e1; padding:12px; background:#fff; color:var(--txt); }
   .muted { color:var(--grey); font-size:14px; } .small { font-size:14px; color:var(--grey); text-align:center; text-decoration:underline; margin-top:18px; }
   .code { font:600 20px ui-monospace, Menlo, monospace; }
   .grid { display:grid; grid-template-columns:1fr 1fr; gap:7px; } .grid button { margin:0; padding:12px 6px; font-size:15px; }
   .grid3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:7px; } .grid3 button { margin:0; }
-  .msg { padding:8px 0; border-top:1px solid #e2e8f0; font-size:15px; } .msg.me { color:var(--grey); }
+  .msg { padding:8px 0; border-top:1px solid var(--line); font-size:15px; } .msg.me { color:var(--grey); }
   .row { display:flex; gap:8px; align-items:flex-end; } .row > :first-child { flex:1; } .row button { width:auto; padding:13px 18px; }
   iframe { width:100%; height:240px; border:0; border-radius:12px; margin-top:8px; }
   #overlay { position:fixed; inset:0; background:var(--red); color:#fff; z-index:50; padding:max(30px, env(safe-area-inset-top)) 22px 30px; overflow:auto; display:none; }
@@ -243,13 +256,15 @@ async function screenMain() {
   // everyone else
   for (const o of others()) {
     const nm = esc(o.name);
+    const ini = esc((o.name || "?").trim().charAt(0).toUpperCase());
     if (o.released) {
-      h += `<div class="card alert openalert" data-id="${o.id}"><p class="big">${o.release_reason === "sos" ? "🆘 " + nm + " sent SOS" : "⚠️ " + nm + " missed a check-in"}</p>
-        <p>Tap to see their location.</p></div>`;
+      h += `<div class="card alert openalert person" data-id="${o.id}"><div class="av red">${ini}</div><div>
+        <p class="big">${nm}</p><p>${o.release_reason === "sos" ? "🆘 Sent SOS" : "⚠️ Missed a check-in"} — tap to see location</p></div></div>`;
     } else {
-      h += `<div class="card info"><p class="big">👤 ${nm}</p><p class="muted">${o.active
+      h += `<div class="card info person"><div class="av ${o.active ? "green" : "grey"}">${ini}</div><div>
+        <p class="big">${nm}</p><p class="muted" style="margin:0">${o.active
         ? `Check-ins ON · last OK ${fmt(o.last_ok)} · next ${fmt(o.next_due)}`
-        : `Check-ins off${o.last_ok ? " · last OK " + fmt(o.last_ok) : ""}`}${o.platform === "web" && !o.push_ready ? "<br>⚠️ Alerts are off on their device." : ""}</p></div>`;
+        : `Check-ins off${o.last_ok ? " · last OK " + fmt(o.last_ok) : ""}`}${o.platform === "web" && !o.push_ready ? "<br>⚠️ Alerts are off on their device." : ""}</p></div></div>`;
     }
   }
   if ((ST.members || []).length < 5) h += `<button class="dark" id="invite">➕ Invite someone (${ST.members.length}/5)</button>`;
@@ -262,7 +277,8 @@ async function screenMain() {
   if (!m.active) h += `<div class="grid3" style="margin-top:8px">${[15,30,60].map(x => `<button class="dark iv ${x === (window._iv || 30) ? "sel" : ""}" data-v="${x}">${x} min</button>`).join("")}</div>
       <button id="on">Turn my check-ins ON</button>`;
   else h += `<button class="grey" id="off">Turn my check-ins OFF</button>`;
-  h += `<button class="red huge" id="sos">🆘 SOS — alert ${on} now</button>`;
+  h += `<button class="red" id="sos"><span class="fill"></span><span style="position:relative">🆘 Hold for SOS</span></button>
+    <p class="muted" style="text-align:center">Alerts ${on} with a full-screen alarm and your location.</p>`;
   // messages
   h += `<div class="card"><p class="big">Messages</p>
     <div class="grid">${PRESETS.map(x => `<button class="qm ${x==="Help"||x==="Police"?"red":x==="Home safe"||x==="Yes"?"":"dark"}" data-m="${esc(x)}">${esc(x)}</button>`).join("")}</div>
@@ -294,7 +310,7 @@ async function screenMain() {
   document.querySelectorAll(".iv").forEach(b => b.onclick = () => { window._iv = +b.dataset.v; render(); });
   if ($("on")) $("on").onclick = () => checkin(true, window._iv || 30);
   if ($("off")) $("off").onclick = () => confirm(`Turn off? Your circle won't be alerted if something happens.`) && checkin(false, m.interval_min);
-  $("sos").onclick = sos;
+  holdToSos($("sos"));
   document.querySelectorAll(".qm").forEach(b => b.onclick = () => sendText(b.dataset.m, b));
   $("txt").oninput = (e) => { draft = e.target.value; };
   $("send").onclick = (e) => { const t = draft.trim(); if (t) { draft = ""; sendText(t, e.target); } };
@@ -312,8 +328,16 @@ async function checkin(active, interval) {
   } catch (e) { alert("Couldn't check in: " + e.message); }
   refresh();
 }
+function holdToSos(btn) {
+  let timer = null;
+  const start = (e) => { e.preventDefault(); btn.classList.add("holding");
+    timer = setTimeout(() => { btn.classList.remove("holding"); if (navigator.vibrate) navigator.vibrate(300); sos(); }, 1500); };
+  const stop = () => { if (timer) { clearTimeout(timer); timer = null; } btn.classList.remove("holding"); };
+  btn.addEventListener("pointerdown", start);
+  ["pointerup", "pointerleave", "pointercancel"].forEach(ev => btn.addEventListener(ev, stop));
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+}
 async function sos() {
-  if (!confirm(`Send SOS? ${othersLabel()} get a full-screen alarm right now.`)) return;
   try {
     await api(me("sos"));
     const loc = await getLocation();
