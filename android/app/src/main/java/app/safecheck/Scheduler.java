@@ -16,6 +16,7 @@ public final class Scheduler {
     static final String CH_INFO = "info";
     static final String CH_MSG = "msg";
     static final String CH_ALERT = "alert";
+    static final String CH_SOSBTN = "sos_button";
     static final int GRACE_MIN = 10; // server alerts friend this long after a missed prompt
 
     static void channels(Context c) {
@@ -29,6 +30,13 @@ public final class Scheduler {
         p.setBypassDnd(true);
         nm.createNotificationChannel(p);
         nm.createNotificationChannel(new NotificationChannel(CH_INFO, "Status", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel sb = new NotificationChannel(CH_SOSBTN, "SOS button (lock screen)", NotificationManager.IMPORTANCE_DEFAULT);
+        sb.setDescription("Keeps an SOS button on your lock screen.");
+        sb.setSound(null, null);
+        sb.enableVibration(false);
+        sb.setShowBadge(false);
+        sb.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(sb);
         NotificationChannel a = new NotificationChannel(CH_ALERT, "SOS and missed check-ins", NotificationManager.IMPORTANCE_HIGH);
         a.setDescription("Pops up when your contact needs help.");
         a.enableVibration(true);

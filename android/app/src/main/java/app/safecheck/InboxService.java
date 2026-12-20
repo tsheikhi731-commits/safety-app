@@ -29,13 +29,20 @@ public class InboxService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Scheduler.channels(this);
-        Notification n = new Notification.Builder(this, Scheduler.CH_INFO)
+        // Always-on notification with an SOS button, shown on the lock screen.
+        PendingIntent sos = PendingIntent.getActivity(this, 55,
+                new Intent(this, SosActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Action.Builder ab = new Notification.Action.Builder(null, "🆘 SOS", sos);
+        if (Build.VERSION.SDK_INT >= 31) ab.setAuthenticationRequired(false);
+        Notification n = new Notification.Builder(this, Scheduler.CH_SOSBTN)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle("SafeCheck is on")
-                .setContentText("Watching for SOS, check-ins and messages")
+                .setContentText("Tap 🆘 SOS for help — works from the lock screen")
                 .setOngoing(true)
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
-                        PendingIntent.FLAG_IMMUTABLE))
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setContentIntent(sos)
+                .addAction(ab.build())
                 .build();
         if (Build.VERSION.SDK_INT >= 34) startForeground(Notify.ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(Notify.ID_SERVICE, n);
