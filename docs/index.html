@@ -46,7 +46,7 @@
 <script src="config.js"></script>
 <script src="crypto.js"></script>
 <script>
-const API = SAFECHECK_SERVER + "/functions/v1/v2";
+const API = SAFECHECK_SERVER + "/functions/v1/v3";
 const $app = document.getElementById("app"), $ov = document.getElementById("overlay");
 const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -57,7 +57,7 @@ let installPrompt = null;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
 
 // ---------- storage (IndexedDB; the private key is non-extractable and never leaves this device) ----------
-function idb() { return new Promise((res, rej) => { const r = indexedDB.open("safecheck2", 1);
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open("safecheck3", 1);
   r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
 async function kvGet(k) { const d = await idb(); return new Promise(r => { const q = d.transaction("kv").objectStore("kv").get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(undefined); }); }
 async function kvSet(k, v) { const d = await idb(); return new Promise((r, j) => { const t = d.transaction("kv", "readwrite"); t.objectStore("kv").put(v, k); t.oncomplete = r; t.onerror = () => j(t.error); }); }
@@ -74,11 +74,14 @@ async function api(body, timeoutMs = 20000) {
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const fmt = (t) => t ? new Date(t).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" }) : "—";
-const parseInvite = (t) => { const m = /p=([0-9a-f-]{36}).*?i=([A-Za-z0-9_-]{20,})/.exec(t || ""); return m ? { pair_id: m[1], invite_token: m[2] } : null; };
+const parseInvite = (t) => { const m = /c=([0-9a-f-]{36}).*?i=([A-Za-z0-9_-]{20,})/.exec(t || ""); return m ? { circle_id: m[1], invite_token: m[2] } : null; };
 
 // ---------- state ----------
 let P = null, KEY = null, ST = null, MSGS = [], LAST = 0, alertShownFor = null, draft = "";
-const me = (action, extra = {}) => ({ action, pair_id: P.pair_id, token: P.token, ...extra });
+const me = (action, extra = {}) => ({ action, token: P.token, ...extra });
+const others = () => (ST?.members || []).filter(x => x.id !== P.member_id);
+const othersLabel = () => { const n = others().map(x => x.name); return n.length ? (n.length === 1 ? n[0] : n.slice(0, -1).join(", ") + " and " + n[n.length - 1]) : "your circle"; };
+const inviteUrl = (cid, inv) => location.origin + location.pathname + "#c=" + cid + "&i=" + inv;
 
 async function load() {
   P = await kvGet("pair").catch(() => null);
@@ -112,7 +115,13 @@ function getLocation() {
       (e) => res({ err: e.message }), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   });
 }
-async function sealForOther(obj) { return ST?.other?.pub ? scSeal(ST.other.pub, JSON.stringify(obj)) : null; }
+async function sealForOthers(obj) {
+  const o = others(); if (!o.length) return null;
+  const s = JSON.stringify(obj), map = {};
+  for (const m of o) map[m.id] = await scSeal(m.pub, s);
+  return map;
+}
+async function sealForAll(obj) { const map = await sealForOthers(obj); if (map) map[P.member_id] = await scSeal(P.pub, JSON.stringify(obj)); return map; }
 
 // ---------- alarm (sound + vibration) ----------
 let audioCtx = null, beepTimer = null;
@@ -142,13 +151,13 @@ function screenInstallIOS(invite) {
 
 function screenStart(invite) {
   $app.innerHTML = `
-    <div class="card"><p class="big">${invite ? "Join your contact" : "Get started"}</p>
-      <p class="muted">Your name (your contact sees it)</p>
+    <div class="card"><p class="big">${invite ? "Join the circle" : "Get started"}</p>
+      <p class="muted">Your name (the others see it)</p>
       <input id="name" maxlength="40" autocomplete="given-name" placeholder="e.g. Sara">
       ${invite ? `<p>Invite found ✓</p><button id="join">Turn on alerts & join</button>`
-               : `<button id="create">Create an invite</button>
+               : `<button id="create">Start a new circle</button>
                   <p class="muted" style="margin-top:14px">Got an invite? Paste it:</p>
-                  <textarea id="code" rows="2" placeholder="https://…#p=…&i=…"></textarea>
+                  <textarea id="code" rows="2" placeholder="https://…#c=…&i=…"></textarea>
                   <button class="dark" id="join">Turn on alerts & join</button>`}
       <p class="muted" id="msg"></p>
       <p class="small" id="noalerts">Continue without alerts</p>
@@ -169,11 +178,10 @@ function screenStart(invite) {
       let pair;
       if (mode === "create") {
         const r = await api({ action: "create", ...base });
-        pair = { pair_id: r.pair_id, token: r.token, name, pub: keys.pub,
-                 invite: location.origin + location.pathname + "#p=" + r.pair_id + "&i=" + r.invite_token };
+        pair = { circle_id: r.circle_id, member_id: r.member_id, token: r.token, name, pub: keys.pub, invite: inviteUrl(r.circle_id, r.invite_token) };
       } else {
-        const r = await api({ action: "join", pair_id: inv.pair_id, invite_token: inv.invite_token, ...base });
-        pair = { pair_id: inv.pair_id, token: r.token, name, pub: keys.pub };
+        const r = await api({ action: "join", circle_id: inv.circle_id, invite_token: inv.invite_token, ...base });
+        pair = { circle_id: inv.circle_id, member_id: r.member_id, token: r.token, name, pub: keys.pub };
       }
       await kvSet("key", keys.privateKey); await kvSet("pair", pair); await kvSet("msgs", []); await kvSet("last", 0);
       history.replaceState(null, "", location.pathname);
@@ -192,19 +200,15 @@ function screenStart(invite) {
 
 function screenWaiting() {
   $app.innerHTML = `
-    <div class="card warn"><p class="big">Waiting for your contact to join…</p>
-      <p class="muted">Send them this invite. iPhone: they open it in Safari. Android: in Chrome, or in the SafeCheck app.</p>
-      <input readonly value="${esc(P.invite || "")}" onclick="this.select()">
+    <div class="card warn"><p class="big">Your circle is ready — invite up to 4 people</p>
+      <p class="muted">One link works for everyone. iPhone: open it in Safari. Android: Chrome, or the SafeCheck app.</p>
       <button id="share">Share invite</button></div>
     <button class="red" id="sosw">🆘 SOS</button>
-    <p class="muted">SOS works as soon as your contact joins.</p>
+    <p class="muted">SOS works as soon as someone joins.</p>
     ${alertsCard()}
-    <p class="small" id="cancel">Cancel this invite</p>`;
-  document.getElementById("share").onclick = async () => {
-    const text = "Let's look out for each other with SafeCheck: " + P.invite;
-    try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(P.invite); alert("Copied"); } } catch {}
-  };
-  document.getElementById("sosw").onclick = () => alert("Nobody would receive it yet. Once your contact joins, SOS sends them a full-screen alarm with your location.");
+    <p class="small" id="cancel">Delete this circle</p>`;
+  document.getElementById("share").onclick = shareInvite;
+  document.getElementById("sosw").onclick = () => alert("Nobody would receive it yet. Once someone joins, SOS sends them a full-screen alarm with your location.");
   document.getElementById("cancel").onclick = leave;
   wireAlerts();
 }
@@ -223,22 +227,36 @@ function wireAlerts() {
   };
 }
 
+async function shareInvite() {
+  try {
+    const r = await api(me("invite"));
+    const url = inviteUrl(r.circle_id, r.invite_token);
+    const text = "Join my SafeCheck circle so we can look out for each other: " + url;
+    if (navigator.share) await navigator.share({ text });
+    else { await navigator.clipboard.writeText(url); alert("Invite link copied"); }
+  } catch (e) { if (e.name !== "AbortError") alert(e.message); }
+}
+
 async function screenMain() {
-  const o = ST.other, m = ST.me, on = esc(o.name);
+  const m = ST.me, on = esc(othersLabel());
   let h = "";
-  // the other person
-  if (o.released) {
-    h += `<div class="card alert" id="openalert"><p class="big">${o.release_reason === "sos" ? "🆘 " + on + " sent SOS" : "⚠️ " + on + " missed a check-in"}</p>
-      <p>Tap to see their location.</p></div>`;
-  } else {
-    h += `<div class="card info"><p class="big">👤 ${on}</p><p class="muted">${o.active
-      ? `Check-ins ON · last OK ${fmt(o.last_ok)} · next ${fmt(o.next_due)}`
-      : `Check-ins off${o.last_ok ? " · last OK " + fmt(o.last_ok) : ""}`}</p></div>`;
+  // everyone else
+  for (const o of others()) {
+    const nm = esc(o.name);
+    if (o.released) {
+      h += `<div class="card alert openalert" data-id="${o.id}"><p class="big">${o.release_reason === "sos" ? "🆘 " + nm + " sent SOS" : "⚠️ " + nm + " missed a check-in"}</p>
+        <p>Tap to see their location.</p></div>`;
+    } else {
+      h += `<div class="card info"><p class="big">👤 ${nm}</p><p class="muted">${o.active
+        ? `Check-ins ON · last OK ${fmt(o.last_ok)} · next ${fmt(o.next_due)}`
+        : `Check-ins off${o.last_ok ? " · last OK " + fmt(o.last_ok) : ""}`}${o.platform === "web" && !o.push_ready ? "<br>⚠️ Alerts are off on their device." : ""}</p></div>`;
+    }
   }
+  if ((ST.members || []).length < 5) h += `<button class="dark" id="invite">➕ Invite someone (${ST.members.length}/5)</button>`;
   // me
   h += m.active
     ? `<div class="card ok"><p class="big">My check-ins: ON every ${m.interval_min} min</p>
-        <p class="muted">Next: ${fmt(m.next_due)}. You'll get a notification; if you don't tap “I'm OK”, ${on} is alerted ${m.grace_min} min later.</p></div>`
+        <p class="muted">Next: ${fmt(m.next_due)}. You'll get a notification; if you don't tap “I'm OK”, ${on} ${others().length > 1 ? "are" : "is"} alerted ${m.grace_min} min later.</p></div>`
     : `<div class="card off"><p class="big">My check-ins: OFF</p><p class="muted">Turn on when you go out.</p></div>`;
   h += `<button class="huge" id="ok">✅ I'm OK</button>`;
   if (!m.active) h += `<div class="grid3" style="margin-top:8px">${[15,30,60].map(x => `<button class="dark iv ${x === (window._iv || 30) ? "sel" : ""}" data-v="${x}">${x} min</button>`).join("")}</div>
@@ -251,24 +269,26 @@ async function screenMain() {
     <div class="row" style="margin-top:8px"><textarea id="txt" rows="2" maxlength="500" placeholder="Write anything (e.g. an address)…">${esc(draft)}</textarea><button id="send">Send</button></div>
     <p class="muted">Help and Police also send your location.</p>
     ${MSGS.slice(-15).reverse().map(x => {
-      let line = `<div class="msg ${x.mine ? "me" : ""}"><b>${x.mine ? "You" : on}</b> · ${fmt(x.t)}: ${esc(x.m)}`;
+      let line = `<div class="msg ${x.mine ? "me" : ""}"><b>${x.mine ? "You" : esc(x.from)}</b> · ${fmt(x.t)}: ${esc(x.m)}`;
       if (x.loc && x.loc.lat != null) line += ` · <a href="https://www.google.com/maps/search/?api=1&query=${x.loc.lat},${x.loc.lon}">📍 map</a>`;
       return line + "</div>";
     }).join("")}</div>`;
   h += alertsCard();
   if (installPrompt) h += `<button class="grey" id="install">Install SafeCheck as an app</button>`;
-  h += `<div class="card"><p class="muted">Safety code — compare once with ${on}'s screen:</p>
-      <p class="code">${await scFingerprint(o.pub)}</p><p class="muted">Their screen shows yours as ${await scFingerprint(P.pub)}</p></div>
-    <button class="grey" id="test">Send ${on} a test alert</button>
-    <p class="small" id="leave">Disconnect from ${on}</p>`;
+  let codes = `<p class="muted">You: <span class="code">${await scFingerprint(P.pub)}</span></p>`;
+  for (const o of others()) codes += `<p class="muted">${esc(o.name)}: <span class="code">${await scFingerprint(o.pub)}</span></p>`;
+  h += `<div class="card"><p class="big">Safety codes</p><p class="muted">Compare once with each person — the codes must match on every phone.</p>${codes}</div>
+    <button class="grey" id="test">Send everyone a test alert</button>
+    <p class="small" id="leave">Leave this circle</p>`;
   $app.innerHTML = h;
 
   const $ = (id) => document.getElementById(id);
-  if ($("openalert")) $("openalert").onclick = () => showOverlay(true);
+  document.querySelectorAll(".openalert").forEach(el => el.onclick = () => showOverlay(el.dataset.id, true));
+  if ($("invite")) $("invite").onclick = shareInvite;
   $("ok").onclick = async (e) => { e.target.disabled = true; await checkin(m.active, m.interval_min); };
   document.querySelectorAll(".iv").forEach(b => b.onclick = () => { window._iv = +b.dataset.v; render(); });
   if ($("on")) $("on").onclick = () => checkin(true, window._iv || 30);
-  if ($("off")) $("off").onclick = () => confirm(`Turn off? ${o.name} won't be alerted if something happens.`) && checkin(false, m.interval_min);
+  if ($("off")) $("off").onclick = () => confirm(`Turn off? Your circle won't be alerted if something happens.`) && checkin(false, m.interval_min);
   $("sos").onclick = sos;
   document.querySelectorAll(".qm").forEach(b => b.onclick = () => sendText(b.dataset.m, b));
   $("txt").oninput = (e) => { draft = e.target.value; };
@@ -283,18 +303,18 @@ async function screenMain() {
 async function checkin(active, interval) {
   try {
     const loc = await getLocation();
-    await api(me("checkin", { active, interval_min: interval, payload: await sealForOther({ ...loc, kind: "ok" }) }));
+    await api(me("checkin", { active, interval_min: interval, payload: await sealForOthers({ ...loc, kind: "ok" }) }));
   } catch (e) { alert("Couldn't check in: " + e.message); }
   refresh();
 }
 async function sos() {
-  if (!confirm(`Send SOS? ${ST.other.name} gets a full-screen alarm right now.`)) return;
+  if (!confirm(`Send SOS? ${othersLabel()} get a full-screen alarm right now.`)) return;
   try {
     await api(me("sos"));
     const loc = await getLocation();
-    const payload = await sealForOther({ ...loc, kind: "sos" });
+    const payload = await sealForOthers({ ...loc, kind: "sos" });
     if (payload) await api(me("location", { payload }));
-    alert("SOS sent ✓ — " + ST.other.name + " has been alerted.");
+    alert("SOS sent ✓ — " + othersLabel() + " alerted.");
   } catch (e) { alert("SOS failed: " + e.message + "\nIf you can, call 112."); }
   refresh();
 }
@@ -303,20 +323,20 @@ async function sendText(text, btn) {
   try {
     const plain = { m: text, t: Date.now() };
     if (text === "Help" || text === "Police") plain.loc = await getLocation();
-    const s = JSON.stringify(plain);
-    await api(me("send", { sealed: { to: await scSeal(ST.other.pub, s), self: await scSeal(P.pub, s) } }));
+    await api(me("send", { sealed: await sealForAll(plain) }));
     await pollEvents(0);
   } catch (e) { alert("Couldn't send: " + e.message); btn.disabled = false; }
 }
 async function leave() {
-  if (!confirm("Disconnect? You'll need a new invite to reconnect.")) return;
+  if (!confirm("Leave this circle? You'll need a new invite to rejoin.")) return;
   try { await api(me("leave")); } catch {}
   await kvClear(); P = null; ST = null; MSGS = []; LAST = 0; refresh();
 }
 
 // ---------- alert overlay ----------
-async function showOverlay(manual) {
-  const o = ST.other;
+async function showOverlay(id, manual) {
+  const o = others().find(x => x.id === id);
+  if (!o) return;
   let loc = null;
   if (o.payload) { try { loc = JSON.parse(await scOpen(KEY, o.payload)); } catch {} }
   const sosr = o.release_reason === "sos";
@@ -330,6 +350,7 @@ async function showOverlay(manual) {
       <a class="btn" href="${isIOS ? `https://maps.apple.com/?ll=${loc.lat},${loc.lon}&q=${encodeURIComponent(o.name)}` : `https://www.google.com/maps/search/?api=1&query=${loc.lat},${loc.lon}`}">Open in Maps</a>`;
   } else h += `<p>Getting their location…</p>`;
   h += `<p><b>Call them now. If you think they're in danger, call 112.</b></p>
+    <p class="muted" style="color:#fee2e2">Messages go to the whole circle:</p>
     <div class="grid3">${["Okay?","Come","Stay where you are"].map(x => `<button class="ovm" data-m="${x}">${x}</button>`).join("")}</div>
     <button id="mute">Stop sound</button><button id="close">Close</button>`;
   $ov.innerHTML = h; $ov.style.display = "block";
@@ -347,28 +368,28 @@ async function pollEvents(wait) {
     if (e.id <= LAST) continue;
     LAST = e.id; changed = true;
     if (e.type === "text") {
-      try { const p = JSON.parse(await scOpen(KEY, e.mine ? e.sealed.self : e.sealed.to));
-        MSGS.push({ id: e.id, mine: e.mine, m: p.m, t: p.t, loc: p.loc });
+      if (!e.sealed) continue; // sent before I joined
+      try { const p = JSON.parse(await scOpen(KEY, e.sealed));
+        MSGS.push({ id: e.id, mine: e.mine, from: e.from_name, m: p.m, t: p.t, loc: p.loc });
         if (!e.mine && document.visibilityState === "visible" && navigator.vibrate) navigator.vibrate(200);
-      } catch { MSGS.push({ id: e.id, mine: e.mine, m: "(couldn't decrypt)", t: e.created_at }); }
+      } catch { MSGS.push({ id: e.id, mine: e.mine, from: e.from_name, m: "(couldn't decrypt)", t: e.created_at }); }
     }
-    if (!e.mine && (e.type === "sos" || e.type === "missed")) alert = true;
+    if (!e.mine && (e.type === "sos" || e.type === "missed")) alert = e.from_member;
     if (!e.mine && e.type === "ok") { stopAlarm(); $ov.style.display = "none"; }
   }
   MSGS = MSGS.slice(-80);
   await kvSet("msgs", MSGS); await kvSet("last", LAST);
   if (changed) { await refreshStatus(); render(); }
-  if (alert && ST?.other?.released) showOverlay(false);
+  if (alert) showOverlay(alert, false);
   return changed;
 }
 async function refreshStatus() {
   ST = await api(me("status"));
-  if (ST.other?.released && alertShownFor !== ST.other.alerted_at) { alertShownFor = ST.other.alerted_at; }
 }
 function render() {
   if (!P) return;
   const ae = document.activeElement; if (ae && ae.id === "txt") return; // don't interrupt typing
-  if (!ST || !ST.other) return screenWaiting();
+  if (!ST || !others().length) return screenWaiting();
   screenMain();
 }
 
@@ -393,7 +414,7 @@ async function refresh(first) {
     return;
   }
   render();
-  if (ST.other?.released && first) showOverlay(true);
+  if (first) { const r = others().find(x => x.released); if (r) showOverlay(r.id, true); }
   liveLoop();
 }
 

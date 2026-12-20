@@ -4,7 +4,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 function getKey() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open("safecheck2", 1);
+    const r = indexedDB.open("safecheck3", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("kv");
     r.onsuccess = () => { const q = r.result.transaction("kv").objectStore("kv").get("key"); q.onsuccess = () => res(q.result); q.onerror = rej; };
     r.onerror = rej;
