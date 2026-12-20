@@ -91,7 +91,9 @@ async function subscribePush() {
   if (!pushSupported) throw new Error(isIOS
     ? "On iPhone, alerts only work from the Home Screen app (iOS 16.4+)."
     : "This browser can't receive alerts. Use Chrome, Edge or Firefox.");
-  const perm = await Notification.requestPermission();
+  const perm = await Promise.race([Notification.requestPermission(),
+    new Promise(r => setTimeout(() => r("timeout"), 25000))]);
+  if (perm === "timeout") throw new Error("No answer to the notification question. Tap again and choose Allow.");
   if (perm !== "granted") throw new Error("Notifications were blocked. Allow them for this site in your browser/phone settings.");
   const reg = await navigator.serviceWorker.register("sw.js");
   await navigator.serviceWorker.ready;
@@ -149,7 +151,7 @@ function screenStart(invite) {
                   <textarea id="code" rows="2" placeholder="https://…#p=…&i=…"></textarea>
                   <button class="dark" id="join">Turn on alerts & join</button>`}
       <p class="muted" id="msg"></p>
-      <button class="grey" id="noalerts" style="display:none">Continue without alerts</button>
+      <p class="small" id="noalerts">Continue without alerts</p>
     </div>
     ${invite && isAndroid ? `<div class="card"><p class="muted">Have the SafeCheck Android app? It works even better there:</p>
       <a class="btn dark" href="intent://join${esc(location.hash)}#Intent;scheme=safecheck;package=app.safecheck;end">Open in the Android app</a></div>` : ""}`;
@@ -178,9 +180,11 @@ function screenStart(invite) {
       await load(); refresh(true);
     } catch (e) {
       btn.disabled = false; msg.textContent = e.message;
-      if (withPush) { const n = document.getElementById("noalerts"); n.style.display = "block";
-        n.onclick = () => confirm("Without alerts you only see problems while this page is open. Continue?") && go(n, mode, false); }
     }
+  };
+  document.getElementById("noalerts").onclick = (e) => {
+    if (!confirm("Without alerts you only see problems while this page is open. Continue?")) return;
+    go(e.target, invite || document.getElementById("code")?.value.trim() ? "join" : "create", false);
   };
   document.getElementById("join").onclick = (e) => go(e.target, "join", true);
   const cr = document.getElementById("create"); if (cr) cr.onclick = (e) => go(e.target, "create", true);
