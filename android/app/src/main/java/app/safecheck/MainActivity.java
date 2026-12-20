@@ -145,6 +145,7 @@ public class MainActivity extends Activity {
         }
         gap(16);
         permissionsSection();
+        aboutSection();
     }
 
     private void create(String name, View v) {
@@ -338,6 +339,7 @@ public class MainActivity extends Activity {
         gap(10);
         permissionsSection();
         gap(20);
+        aboutSection();
         small("Leave this circle", v -> confirm("Leave the circle?", "You'll need a new invite to rejoin.", this::leave));
     }
 
@@ -432,6 +434,16 @@ public class MainActivity extends Activity {
 
     private boolean fullScreenOk() {
         return Build.VERSION.SDK_INT < 34 || getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent();
+    }
+
+    private void aboutSection() {
+        gap(14);
+        text("About your data", 15, Color.BLACK, true);
+        text("• Locations and messages are end-to-end encrypted on your device. The server can't read them.
+• Only each person's latest location is kept; it's replaced every time.
+• Messages and alerts are deleted automatically after 30 days.
+• Saved in plain form: names, check-in times and settings, and when alerts happened.
+• Never saved: private keys, phone numbers, contacts.", 13, GREY, false);
     }
 
     private void permissionsSection() {

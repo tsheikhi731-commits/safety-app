@@ -83,7 +83,12 @@ public final class Store {
         long id = m.optLong("id", -1);
         for (int i = 0; i < a.length(); i++) { JSONObject x = a.optJSONObject(i); if (id > 0 && x != null && x.optLong("id") == id) return; }
         a.put(m);
-        for (int i = Math.max(0, a.length() - 80); i < a.length(); i++) out.put(a.opt(i));
+        long cutoff = System.currentTimeMillis() - 30L * 24 * 3600 * 1000;
+        for (int i = Math.max(0, a.length() - 80); i < a.length(); i++) {
+            JSONObject x = a.optJSONObject(i);
+            if (x != null && x.optLong("t") > 0 && x.optLong("t") < cutoff) continue; // older than 30 days
+            out.put(x);
+        }
         p.edit().putString("history", out.toString()).apply();
     }
 

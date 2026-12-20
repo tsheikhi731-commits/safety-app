@@ -235,9 +235,9 @@ Deno.serve(async (req) => {
         return json({ ok: true, ...(await emit(m, "test", null, { title: `Test from ${m.name}`, body: "This is only a test. No action needed." })) });
 
       case "events": {
-        // Long poll: waits up to `wait` s (max 25) for something from someone else.
+        // Long poll: waits up to `wait` s (max 110; keeps us far below the free plan's 500k calls/month) for something from someone else.
         const after = Number(b.after) || 0;
-        const deadline = Date.now() + Math.min(Number(b.wait) || 0, 25) * 1000;
+        const deadline = Date.now() + Math.min(Number(b.wait) || 0, 110) * 1000;
         while (true) {
           const { data } = await db.from("cevents").select("id,from_member,from_name,type,sealed,created_at")
             .eq("circle_id", m.circle_id).gt("id", after).order("id").limit(100);
@@ -246,7 +246,7 @@ Deno.serve(async (req) => {
             mine: e.from_member === m.id, sealed: e.sealed ? e.sealed[m.id] ?? null : null,
           }));
           if (rows.some((e) => !e.mine) || Date.now() >= deadline) return json({ events: rows });
-          await new Promise((r) => setTimeout(r, 1500));
+          await new Promise((r) => setTimeout(r, 2000));
         }
       }
 

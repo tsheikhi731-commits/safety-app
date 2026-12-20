@@ -86,7 +86,7 @@ const inviteUrl = (cid, inv) => location.origin + location.pathname + "#c=" + ci
 async function load() {
   P = await kvGet("pair").catch(() => null);
   KEY = await kvGet("key").catch(() => null);
-  MSGS = (await kvGet("msgs").catch(() => null)) || [];
+  MSGS = ((await kvGet("msgs").catch(() => null)) || []).filter(x => !x.t || new Date(x.t).getTime() > Date.now() - 30 * 864e5);
   LAST = (await kvGet("last").catch(() => 0)) || 0;
 }
 
@@ -279,6 +279,11 @@ async function screenMain() {
   for (const o of others()) codes += `<p class="muted">${esc(o.name)}: <span class="code">${await scFingerprint(o.pub)}</span></p>`;
   h += `<div class="card"><p class="big">Safety codes</p><p class="muted">Compare once with each person — the codes must match on every phone.</p>${codes}</div>
     <button class="grey" id="test">Send everyone a test alert</button>
+    <div class="card"><p class="big">About your data</p><p class="muted">• Locations and messages are end-to-end encrypted on your device. The server can't read them.
+• Only each person's latest location is kept; it's replaced every time.
+• Messages and alerts are deleted automatically after 30 days.
+• Saved in plain form: names, check-in times and settings, and when alerts happened.
+• Never saved: private keys, phone numbers, contacts.</p></div>
     <p class="small" id="leave">Leave this circle</p>`;
   $app.innerHTML = h;
 
@@ -397,7 +402,7 @@ let looping = false;
 async function liveLoop() {
   if (looping) return; looping = true;
   while (P && document.visibilityState === "visible") {
-    try { await pollEvents(20); }
+    try { await pollEvents(60); }
     catch { await new Promise(r => setTimeout(r, 4000)); }
   }
   looping = false;

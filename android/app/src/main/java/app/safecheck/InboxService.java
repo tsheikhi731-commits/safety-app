@@ -46,7 +46,7 @@ public class InboxService extends Service {
                 while (running) {
                     if (!new Store(this).paired()) { stopSelf(); return; }
                     try {
-                        Events.poll(this, 25);
+                        Events.poll(this, 110);
                     } catch (Exception e) {
                         try { Thread.sleep(15000); } catch (InterruptedException ie) { return; }
                     }
