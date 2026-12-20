@@ -14,7 +14,7 @@ public final class Api {
     public static JSONObject call(JSONObject body) throws Exception { return call(body, 20000); }
 
     public static JSONObject call(JSONObject body, int readTimeoutMs) throws Exception {
-        URL url = new URL(BuildConfig.SERVER_URL + "/functions/v1/v2");
+        URL url = new URL(BuildConfig.SERVER_URL + "/functions/v1/v3");
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(readTimeoutMs);
@@ -38,17 +38,28 @@ public final class Api {
     }
 
     static JSONObject me(Store s, String action) throws Exception {
-        return new JSONObject().put("action", action).put("pair_id", s.pairId()).put("token", s.token());
+        return new JSONObject().put("action", action).put("token", s.token());
     }
 
     static JSONObject sealed(Crypto.Sealed x) throws Exception {
         return new JSONObject().put("e", x.e).put("iv", x.iv).put("c", x.c);
     }
 
-    /** Encrypts for the other member. Returns null if not connected yet. */
-    static JSONObject sealForOther(Store s, JSONObject plain) throws Exception {
-        if (s.otherPub() == null) return null;
-        return sealed(Crypto.seal(s.otherPub(), plain.toString()));
+    /** Encrypts separately for every other member: {memberId: box}. Null if nobody else yet. */
+    static JSONObject sealForOthers(Store s, JSONObject plain) throws Exception {
+        java.util.List<JSONObject> o = s.others();
+        if (o.isEmpty()) return null;
+        JSONObject map = new JSONObject();
+        for (JSONObject m : o) map.put(m.getString("id"), sealed(Crypto.seal(m.getString("pub"), plain.toString())));
+        return map;
+    }
+
+    /** Same, plus a copy for me (so my own message history can be read back). */
+    static JSONObject sealForAll(Store s, JSONObject plain) throws Exception {
+        JSONObject map = sealForOthers(s, plain);
+        if (map == null) return null;
+        map.put(s.memberId(), sealed(Crypto.seal(s.myPub(), plain.toString())));
+        return map;
     }
 
     /** Makes sure this phone has its own key pair. */

@@ -33,7 +33,7 @@ public class SyncWorker extends Worker {
     static void enqueue(Context c, String kind) {
         Store s = new Store(c);
         Data d = new Data.Builder().putString("kind", kind)
-                .putString("pair_id", s.pairId()).putString("token", s.token()).build();
+                .putString("token", s.token()).build();
         String q = ("ok".equals(kind) || "stop".equals(kind)) ? "sync-state" : "sync-" + kind;
         WorkManager.getInstance(c).enqueueUniqueWork(q, ExistingWorkPolicy.REPLACE, req(d));
     }
@@ -56,28 +56,28 @@ public class SyncWorker extends Worker {
                     JSONObject b = Api.me(s, "checkin").put("active", s.active()).put("interval_min", s.intervalMin())
                             .put("grace_min", Scheduler.GRACE_MIN);
                     if (s.active()) b.put("next_due", iso(s.nextDue()));
-                    JSONObject sealed = Api.sealForOther(s, Loc.snapshot(c, "ok"));
+                    JSONObject sealed = Api.sealForOthers(s, Loc.snapshot(c, "ok"));
                     if (sealed != null) b.put("payload", sealed);
                     Api.call(b);
                     s.setInSync(true);
                     break;
                 }
                 case "stop": {
-                    String pid = getInputData().getString("pair_id"), tk = getInputData().getString("token");
-                    if (pid == null || tk == null) return Result.success();
-                    Api.call(new JSONObject().put("action", "checkin").put("active", false).put("pair_id", pid).put("token", tk));
+                    String tk = getInputData().getString("token");
+                    if (tk == null) return Result.success();
+                    Api.call(new JSONObject().put("action", "checkin").put("active", false).put("token", tk));
                     break;
                 }
                 case "prompt": {
                     if (!s.paired()) return Result.success();
-                    JSONObject sealed = Api.sealForOther(s, Loc.snapshot(c, "prompt"));
+                    JSONObject sealed = Api.sealForOthers(s, Loc.snapshot(c, "prompt"));
                     if (sealed != null) Api.call(Api.me(s, "location").put("payload", sealed));
                     break;
                 }
                 case "sos":
                     if (!s.paired()) return Result.success();
                     Events.sos(c);
-                    Notify.info(c, "SOS sent ✓", s.otherName() + " has been alerted.");
+                    Notify.info(c, "SOS sent ✓", s.othersLabel() + " have been alerted.");
                     break;
                 case "msg":
                     if (!s.paired()) return Result.success();

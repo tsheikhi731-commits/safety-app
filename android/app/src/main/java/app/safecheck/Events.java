@@ -6,7 +6,7 @@ import android.content.Intent;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Messages, alerts and status sync with the other member. All methods block. */
+/** Messages, alerts and status sync with the circle. All methods block. */
 public final class Events {
     public static final String[] PRESETS = {
             "Okay?", "Yes", "No", "Help", "Police", "Where?", "Come",
@@ -17,48 +17,43 @@ public final class Events {
         c.sendBroadcast(new Intent(MainActivity.REFRESH).setPackage(c.getPackageName()));
     }
 
-    /** Pulls both members' status and caches the other one. */
+    /** Pulls everyone's status and caches it. */
     static JSONObject refreshStatus(Context c) throws Exception {
         Store s = new Store(c);
         JSONObject r = Api.call(Api.me(s, "status"));
-        JSONObject o = r.optJSONObject("other");
-        s.setOther(o);
+        JSONArray a = r.optJSONArray("members");
+        if (a != null) s.setMembers(a);
         return r;
     }
 
-    /** Decrypts the other member's released location, or null. */
-    static JSONObject otherLocation(Store s) {
-        JSONObject o = s.other();
-        if (o == null) return null;
-        JSONObject p = o.optJSONObject("payload");
+    /** Decrypts a member's released location (encrypted for me), or null. */
+    static JSONObject location(Store s, JSONObject member) {
+        if (member == null) return null;
+        JSONObject p = member.optJSONObject("payload");
         if (p == null) return null;
-        try {
-            return new JSONObject(Crypto.open(s.myPriv(), p.getString("e"), p.getString("iv"), p.getString("c")));
-        } catch (Exception e) { return null; }
+        try { return new JSONObject(Crypto.open(s.myPriv(), p.getString("e"), p.getString("iv"), p.getString("c"))); }
+        catch (Exception e) { return null; }
     }
 
-    /** Sends a text (preset or typed). Help and Police also carry my location. */
+    /** Sends a text (preset or typed) to the whole circle. Help and Police also carry my location. */
     static void send(Context c, String text) throws Exception {
         Store s = new Store(c);
-        if (s.otherPub() == null) throw new Exception("Not connected yet");
+        if (!s.hasOthers()) throw new Exception("Nobody else in your circle yet");
         JSONObject plain = new JSONObject().put("m", text).put("t", System.currentTimeMillis());
         if ("Help".equals(text) || "Police".equals(text)) plain.put("loc", Loc.snapshot(c, "msg"));
-        JSONObject sealed = new JSONObject()
-                .put("to", Api.sealed(Crypto.seal(s.otherPub(), plain.toString())))
-                .put("self", Api.sealed(Crypto.seal(s.myPub(), plain.toString())));
-        JSONObject r = Api.call(Api.me(s, "send").put("sealed", sealed));
+        JSONObject r = Api.call(Api.me(s, "send").put("sealed", Api.sealForAll(s, plain)));
         JSONObject h = new JSONObject().put("id", r.optLong("id")).put("from", "me").put("m", text).put("t", plain.getLong("t"));
         if (plain.has("loc")) h.put("loc", plain.get("loc"));
         s.addHistory(h);
     }
 
-    /** SOS: alert right away, then attach my location. */
+    /** SOS: alert everyone right away, then attach my location. */
     static void sos(Context c) throws Exception {
         Store s = new Store(c);
         Api.call(Api.me(s, "sos"));
         try {
-            JSONObject sealed = Api.sealForOther(s, Loc.snapshot(c, "sos"));
-            if (sealed != null) Api.call(Api.me(s, "location").put("payload", sealed));
+            JSONObject map = Api.sealForOthers(s, Loc.snapshot(c, "sos"));
+            if (map != null) Api.call(Api.me(s, "location").put("payload", map));
         } catch (Exception ignored) { }
     }
 
@@ -78,16 +73,17 @@ public final class Events {
             s.setLastEventId(id);
             n++;
             boolean mine = e.optBoolean("mine");
-            String type = e.optString("type");
+            String type = e.optString("type"), who = e.optString("from_name", "Someone"), fromId = e.optString("from_member");
             if ("text".equals(type)) {
+                JSONObject box = e.optJSONObject("sealed");
+                if (box == null) continue; // sent before I joined
                 try {
-                    JSONObject sealed = e.getJSONObject("sealed").getJSONObject(mine ? "self" : "to");
-                    JSONObject plain = new JSONObject(Crypto.open(s.myPriv(), sealed.getString("e"), sealed.getString("iv"), sealed.getString("c")));
+                    JSONObject plain = new JSONObject(Crypto.open(s.myPriv(), box.getString("e"), box.getString("iv"), box.getString("c")));
                     String m = plain.optString("m");
-                    JSONObject h = new JSONObject().put("id", id).put("from", mine ? "me" : "other").put("m", m).put("t", plain.optLong("t"));
+                    JSONObject h = new JSONObject().put("id", id).put("from", mine ? "me" : who).put("m", m).put("t", plain.optLong("t"));
                     if (plain.has("loc")) h.put("loc", plain.get("loc"));
                     s.addHistory(h);
-                    if (!mine) Notify.message(c, s.otherName() + ": " + m + (plain.has("loc") ? " 📍" : ""), m.endsWith("?"));
+                    if (!mine) Notify.message(c, who + ": " + m + (plain.has("loc") ? " 📍" : ""), m.endsWith("?"));
                 } catch (Exception ignored) { }
                 continue;
             }
@@ -98,20 +94,20 @@ public final class Events {
                 case "missed":
                     try { refreshStatus(c); } catch (Exception ignored) { }
                     needStatus = false;
-                    AlertActivity.raise(c, type);
+                    AlertActivity.raise(c, type, fromId, who);
                     break;
                 case "ok":
                     Notify.cancelAlert(c);
-                    Notify.info(c, "✅ " + s.otherName() + " is OK", "They just checked in.");
+                    Notify.info(c, "✅ " + who + " is OK", "They just checked in.");
                     break;
                 case "joined":
-                    Notify.info(c, "Connected ✓", "You're now connected with your contact.");
+                    Notify.info(c, who + " joined your circle", "Compare safety codes once.");
                     break;
                 case "left":
-                    Notify.info(c, s.otherName() + " disconnected", "Create a new invite to reconnect.");
+                    Notify.info(c, who + " left your circle", "");
                     break;
                 case "test":
-                    Notify.info(c, "Test from " + s.otherName(), "Alerts work. No action needed.");
+                    Notify.info(c, "Test from " + who, "Alerts work. No action needed.");
                     break;
             }
         }

@@ -41,10 +41,9 @@ public class AlertActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     /** Pops the alert over everything (full-screen notification; opens directly if possible). */
-    static void raise(Context c, String type) {
-        Store s = new Store(c);
-        String title = "sos".equals(type) ? "🆘 SOS from " + s.otherName() : "⚠️ " + s.otherName() + " didn't check in";
-        Intent open = new Intent(c, AlertActivity.class).putExtra("type", type)
+    static void raise(Context c, String type, String memberId, String name) {
+        String title = "sos".equals(type) ? "🆘 SOS from " + name : "⚠️ " + name + " didn't check in";
+        Intent open = new Intent(c, AlertActivity.class).putExtra("type", type).putExtra("member", memberId).putExtra("name", name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, 99, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Scheduler.channels(c);
@@ -96,19 +95,20 @@ public class AlertActivity extends Activity {
     private void render() {
         Store s = new Store(this);
         String type = getIntent().getStringExtra("type");
+        JSONObject o = s.member(getIntent().getStringExtra("member"));
+        String who = o != null ? o.optString("name") : getIntent().getStringExtra("name");
         root.removeAllViews();
         text("sos".equals(type) ? "🆘 SOS" : "⚠️ Missed check-in", 34, true);
-        text("sos".equals(type) ? s.otherName() + " pressed SOS." : s.otherName() + " didn't answer their safety check-in.", 20, false);
-        JSONObject o = s.other();
+        text("sos".equals(type) ? who + " pressed SOS." : who + " didn't answer their safety check-in.", 20, false);
         if (o != null && o.optString("last_ok", null) != null && !o.isNull("last_ok"))
             text("Last OK: " + fmt(o.optString("last_ok")), 16, false);
-        JSONObject loc = Events.otherLocation(s);
+        JSONObject loc = Events.location(s, o);
         if (loc != null && loc.has("lat")) {
             double lat = loc.optDouble("lat"), lon = loc.optDouble("lon");
             text("📍 Location (±" + loc.optInt("acc") + " m), " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(loc.optLong("t")))
                     + (loc.has("batt") ? " · battery " + loc.optInt("batt") + "%" : ""), 16, false);
             button("Open in Maps", Color.WHITE, 0xFFB91C1C, () ->
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + lat + "," + lon + "?q=" + lat + "," + lon + "(" + Uri.encode(s.otherName()) + ")"))));
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + lat + "," + lon + "?q=" + lat + "," + lon + "(" + Uri.encode(who) + ")"))));
         } else {
             text("Getting their location…", 16, false);
         }

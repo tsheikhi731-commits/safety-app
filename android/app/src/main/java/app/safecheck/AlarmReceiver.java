@@ -30,11 +30,11 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (due != s.nextDue()) return; // stale alarm
         if (PROMPT.equals(a)) {
             Notify.prompt(c, "Are you OK?",
-                    "Tap \"I'm OK\". If you don't answer within " + Scheduler.GRACE_MIN + " minutes, " + s.otherName() + " will be alerted.");
+                    "Tap \"I'm OK\". If you don't answer within " + Scheduler.GRACE_MIN + " minutes, " + "your circle will be alerted.");
             SyncWorker.enqueue(c, "prompt");
         } else if (REMIND.equals(a)) {
             Notify.prompt(c, "⚠️ Last chance to check in",
-                    s.otherName() + " will be alerted in about " + (Scheduler.GRACE_MIN - 5) + " minutes unless you tap \"I'm OK\".");
+                    "Your circle will be alerted in about " + (Scheduler.GRACE_MIN - 5) + " minutes unless you tap \"I'm OK\".");
         }
     }
 

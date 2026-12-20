@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
         text("Look out for each other — encrypted", 15, GREY, false);
         gap(12);
         if (!s.paired()) renderSetup();
-        else if (!s.joined()) renderWaiting();
+        else if (!s.hasOthers()) renderWaiting();
         else renderMain();
     }
 
@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
             card("Invite received ✓", "Enter your name and tap Join.", 0xFFCCFBF1);
             button("Join", TEAL, v -> join(name.getText().toString().trim(), pendingInvite, v));
         } else {
-            button("Create an invite", TEAL, v -> create(name.getText().toString().trim(), v));
+            button("Start a new circle", TEAL, v -> create(name.getText().toString().trim(), v));
             gap(10);
             text("Got an invite link? Paste it here:", 15, GREY, false);
             EditText link = new EditText(this);
@@ -156,8 +156,9 @@ public class MainActivity extends Activity {
                 s.setMyName(name);
                 JSONObject r = Api.call(new JSONObject().put("action", "create").put("name", name)
                         .put("pub", s.myPub()).put("platform", "android"));
-                String link = BuildConfig.FRIEND_PAGE + "#p=" + r.getString("pair_id") + "&i=" + r.getString("invite_token");
-                s.savePair(r.getString("pair_id"), r.getString("token"), link);
+                String link = BuildConfig.FRIEND_PAGE + "#c=" + r.getString("circle_id") + "&i=" + r.getString("invite_token");
+                s.saveCircle(r.getString("circle_id"), r.getString("member_id"), r.getString("token"), link);
+                Events.refreshStatus(this);
                 ui.post(() -> { render(); shareInvite(); InboxService.start(this); });
             } catch (Exception e) {
                 ui.post(() -> { v.setEnabled(true); toast("Couldn't reach the server: " + e.getMessage()); });
@@ -167,7 +168,7 @@ public class MainActivity extends Activity {
 
     private void join(String name, String link, View v) {
         if (name.isEmpty()) { toast("Enter your name first"); return; }
-        Matcher m = Pattern.compile("p=([0-9a-f-]{36}).*?i=([A-Za-z0-9_-]{20,})").matcher(link == null ? "" : link);
+        Matcher m = Pattern.compile("c=([0-9a-f-]{36}).*?i=([A-Za-z0-9_-]{20,})").matcher(link == null ? "" : link);
         if (!m.find()) { toast("That doesn't look like an invite link"); return; }
         String pid = m.group(1), inv = m.group(2);
         v.setEnabled(false);
@@ -175,12 +176,12 @@ public class MainActivity extends Activity {
             try {
                 Api.ensureKeys(s);
                 s.setMyName(name);
-                JSONObject r = Api.call(new JSONObject().put("action", "join").put("pair_id", pid).put("invite_token", inv)
+                JSONObject r = Api.call(new JSONObject().put("action", "join").put("circle_id", pid).put("invite_token", inv)
                         .put("name", name).put("pub", s.myPub()).put("platform", "android"));
-                s.savePair(pid, r.getString("token"), null);
+                s.saveCircle(pid, r.getString("member_id"), r.getString("token"), null);
                 Events.refreshStatus(this);
                 pendingInvite = null;
-                ui.post(() -> { render(); InboxService.start(this); toast("Connected with " + s.otherName()); });
+                ui.post(() -> { render(); InboxService.start(this); toast("Joined the circle with " + s.othersLabel()); });
             } catch (Exception e) {
                 ui.post(() -> { v.setEnabled(true); toast(e.getMessage()); });
             }
@@ -188,42 +189,46 @@ public class MainActivity extends Activity {
     }
 
     private void renderWaiting() {
-        card("Waiting for your contact to join…", "Send them the invite. On iPhone they use the web page; "
-                + "on Android they can install SafeCheck too and paste the link.", 0xFFFEF3C7);
-        button("Share invite link", TEAL, v -> shareInvite());
-        button("Copy invite link", GREY, v -> {
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("invite", s.inviteLink()));
-            toast("Copied");
-        });
+        card("Your circle is ready — invite up to 4 people", "Send them the invite. On iPhone they use the web page; "
+                + "on Android they can install SafeCheck too and paste the link. One link works for everyone.", 0xFFFEF3C7);
+        inviteButtons();
         gap(14);
         button("🆘  SOS", RED, v -> new AlertDialog.Builder(this).setTitle("SOS isn't active yet")
-                .setMessage("Nobody would receive it yet. As soon as your contact joins, SOS pops up a full-screen alarm on their device with your location.")
+                .setMessage("Nobody would receive it yet. As soon as someone joins, SOS pops up a full-screen alarm on their device with your location.")
                 .setPositiveButton("OK", null).show());
-        text("SOS works as soon as your contact joins.", 13, GREY, false);
+        text("SOS works as soon as someone joins.", 13, GREY, false);
         gap(14);
         permissionsSection();
         gap(20);
-        small("Cancel this invite", v -> confirm("Cancel invite?", "The link will stop working.", this::leave));
+        small("Delete this circle", v -> confirm("Delete circle?", "The invite link will stop working.", this::leave));
     }
 
     private void renderMain() {
-        String on = s.otherName();
-        JSONObject o = s.other();
+        String on = s.othersLabel();
         DateFormat tf = DateFormat.getTimeInstance(DateFormat.SHORT);
 
-        // ---- the other person ----
-        if (o != null && o.optBoolean("released")) {
-            boolean sos = "sos".equals(o.optString("release_reason"));
-            card((sos ? "🆘 " + on + " sent SOS" : "⚠️ " + on + " missed a check-in"), "Tap to see their location.", 0xFFFEE2E2)
-                    .setOnClickListener(v -> startActivity(new Intent(this, AlertActivity.class).putExtra("type", sos ? "sos" : "missed")));
-        } else {
-            String st;
-            if (o != null && o.optBoolean("active"))
-                st = "Check-ins ON · last OK " + time(o.optString("last_ok")) + " · next " + time(o.optString("next_due"));
-            else st = "Check-ins off" + (o != null && !o.isNull("last_ok") ? " · last OK " + time(o.optString("last_ok")) : "");
-            if (o != null && "web".equals(o.optString("platform")) && !o.optBoolean("push_ready"))
-                st += "\n⚠️ Alerts are OFF on their device — ask them to allow notifications.";
-            card("👤 " + on, st, 0xFFE0F2FE);
+        // ---- the others ----
+        for (JSONObject o : s.others()) {
+            String nm = o.optString("name");
+            if (o.optBoolean("released")) {
+                boolean sos = "sos".equals(o.optString("release_reason"));
+                String mid = o.optString("id");
+                card((sos ? "🆘 " + nm + " sent SOS" : "⚠️ " + nm + " missed a check-in"), "Tap to see their location.", 0xFFFEE2E2)
+                        .setOnClickListener(v -> startActivity(new Intent(this, AlertActivity.class)
+                                .putExtra("type", sos ? "sos" : "missed").putExtra("member", mid).putExtra("name", nm)));
+            } else {
+                String st;
+                if (o.optBoolean("active"))
+                    st = "Check-ins ON · last OK " + time(o.optString("last_ok")) + " · next " + time(o.optString("next_due"));
+                else st = "Check-ins off" + (!o.isNull("last_ok") ? " · last OK " + time(o.optString("last_ok")) : "");
+                if ("web".equals(o.optString("platform")) && !o.optBoolean("push_ready"))
+                    st += "\n⚠️ Alerts are OFF on their device — ask them to allow notifications.";
+                card("👤 " + nm, st, 0xFFE0F2FE);
+            }
+        }
+        if (s.members().length() < 5) {
+            Button inv = button("➕ Invite someone (" + s.members().length() + "/5)", DARK, v -> inviteButtonsDialog());
+            inv.setMinHeight(dp(46));
         }
         gap(10);
 
@@ -310,7 +315,7 @@ public class MainActivity extends Activity {
             JSONObject m = h.optJSONObject(i);
             if (m == null) continue;
             boolean me = "me".equals(m.optString("from"));
-            TextView tv = text((me ? "You" : on) + " · " + tf.format(new Date(m.optLong("t"))) + ":  " + m.optString("m")
+            TextView tv = text((me ? "You" : m.optString("from")) + " · " + tf.format(new Date(m.optLong("t"))) + ":  " + m.optString("m")
                     + (m.has("loc") ? "  📍" : ""), 15, me ? GREY : Color.BLACK, !me);
             JSONObject loc = m.optJSONObject("loc");
             if (loc != null && loc.has("lat")) tv.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
@@ -320,10 +325,11 @@ public class MainActivity extends Activity {
         // ---- settings ----
         gap(18);
         try {
-            text("Safety code: " + Crypto.fingerprint(s.otherPub()), 15, Color.BLACK, true);
-            text("Their screen should show " + Crypto.fingerprint(s.myPub()) + " for you. Compare once.", 13, GREY, false);
+            text("Safety codes — compare once with each person:", 15, Color.BLACK, true);
+            text("You: " + Crypto.fingerprint(s.myPub()), 14, GREY, false);
+            for (JSONObject o : s.others()) text(o.optString("name") + ": " + Crypto.fingerprint(o.optString("pub")), 14, GREY, false);
         } catch (Exception ignored) { }
-        button("Send " + on + " a test alert", GREY, v -> io.execute(() -> {
+        button("Send everyone a test alert", GREY, v -> io.execute(() -> {
             try {
                 JSONObject r = Api.call(Api.me(s, "test"));
                 ui.post(() -> toast("Test sent" + ("sent".equals(r.optString("push")) || "n/a".equals(r.optString("push")) ? "" : " (their alerts may be off)")));
@@ -332,7 +338,7 @@ public class MainActivity extends Activity {
         gap(10);
         permissionsSection();
         gap(20);
-        small("Disconnect from " + on, v -> confirm("Disconnect?", "You'll need a new invite to reconnect.", this::leave));
+        small("Leave this circle", v -> confirm("Leave the circle?", "You'll need a new invite to rejoin.", this::leave));
     }
 
     // ================= actions =================
@@ -343,7 +349,7 @@ public class MainActivity extends Activity {
             try {
                 Events.sos(this);
                 ui.post(() -> { wait.dismiss(); new AlertDialog.Builder(this).setTitle("SOS sent ✓")
-                        .setMessage(s.otherName() + " has been alerted with your location.").setPositiveButton("OK", null).show(); });
+                        .setMessage(s.othersLabel() + " have been alerted with your location.").setPositiveButton("OK", null).show(); });
             } catch (Exception e) {
                 SyncWorker.enqueue(this, "sos");
                 ui.post(() -> { wait.dismiss(); new AlertDialog.Builder(this).setTitle("No connection")
@@ -366,8 +372,38 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void inviteButtons() {
+        button("Share invite link", TEAL, v -> withFreshInvite(this::shareInvite));
+        button("Copy invite link", GREY, v -> withFreshInvite(() -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("invite", s.inviteLink()));
+            toast("Copied");
+        }));
+    }
+
+    private void inviteButtonsDialog() {
+        new AlertDialog.Builder(this).setTitle("Invite someone")
+                .setMessage("Up to 5 people per circle. A new link is made each time; older links stop working.")
+                .setPositiveButton("Share link", (d, w) -> withFreshInvite(this::shareInvite))
+                .setNeutralButton("Copy link", (d, w) -> withFreshInvite(() -> {
+                    getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("invite", s.inviteLink()));
+                    toast("Copied");
+                }))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Asks the server for a fresh invite link, then runs `then`. */
+    private void withFreshInvite(Runnable then) {
+        io.execute(() -> {
+            try {
+                JSONObject r = Api.call(Api.me(s, "invite"));
+                s.setInviteLink(BuildConfig.FRIEND_PAGE + "#c=" + r.getString("circle_id") + "&i=" + r.getString("invite_token"));
+                ui.post(then);
+            } catch (Exception e) { ui.post(() -> toast(e.getMessage())); }
+        });
+    }
+
     private void shareInvite() {
-        String msg = "Let's look out for each other with SafeCheck. Open this link (iPhone: in Safari): " + s.inviteLink();
+        String msg = "Join my SafeCheck circle so we can look out for each other. Open this link (iPhone: in Safari): " + s.inviteLink();
         startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, msg), "Send invite"));
     }
@@ -382,9 +418,9 @@ public class MainActivity extends Activity {
 
     private void leave() {
         stopCheckins();
-        String pid = s.pairId(), tk = s.token();
-        io.execute(() -> { try { Api.call(new JSONObject().put("action", "leave").put("pair_id", pid).put("token", tk)); } catch (Exception ignored) { } });
-        s.clearPairing();
+        String tk = s.token();
+        io.execute(() -> { try { Api.call(new JSONObject().put("action", "leave").put("token", tk)); } catch (Exception ignored) { } });
+        s.clearCircle();
         InboxService.stop(this);
         render();
     }

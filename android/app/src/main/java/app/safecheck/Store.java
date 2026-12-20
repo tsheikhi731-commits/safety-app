@@ -9,31 +9,57 @@ import org.json.JSONObject;
 /** App settings and cached state (private to this app). */
 public final class Store {
     private final SharedPreferences p;
-    public Store(Context c) { p = c.getSharedPreferences("safecheck2", Context.MODE_PRIVATE); }
+    public Store(Context c) { p = c.getSharedPreferences("safecheck3", Context.MODE_PRIVATE); }
 
-    // identity / pairing
-    public String pairId() { return p.getString("pair_id", null); }
+    // identity / circle
+    public String circleId() { return p.getString("circle_id", null); }
+    public String memberId() { return p.getString("member_id", null); }
     public String token() { return p.getString("token", null); }
     public String inviteLink() { return p.getString("invite_link", null); }
+    public void setInviteLink(String l) { p.edit().putString("invite_link", l).apply(); }
     public String myName() { return p.getString("my_name", ""); }
     public String myPub() { return p.getString("my_pub", null); }
     public String myPriv() { return p.getString("my_priv", null); }
     public void setMyName(String n) { p.edit().putString("my_name", n).apply(); }
     public void setMyKeys(String pub, String priv) { p.edit().putString("my_pub", pub).putString("my_priv", priv).apply(); }
-    public void savePair(String id, String token, String link) {
-        p.edit().putString("pair_id", id).putString("token", token).putString("invite_link", link)
-                .remove("other").remove("history").remove("last_event").apply();
+    public void saveCircle(String circle, String member, String token, String link) {
+        p.edit().putString("circle_id", circle).putString("member_id", member).putString("token", token)
+                .putString("invite_link", link).remove("members").remove("history").remove("last_event").apply();
     }
-    public boolean paired() { return pairId() != null && token() != null; }
+    public boolean paired() { return circleId() != null && token() != null; }
 
-    // the other member, as last seen from the server ("status" -> other)
-    public JSONObject other() {
-        try { String s = p.getString("other", null); return s == null ? null : new JSONObject(s); } catch (Exception e) { return null; }
+    // circle members, as last seen from the server
+    public JSONArray members() {
+        try { return new JSONArray(p.getString("members", "[]")); } catch (Exception e) { return new JSONArray(); }
     }
-    public void setOther(JSONObject o) { p.edit().putString("other", o == null ? null : o.toString()).apply(); }
-    public String otherPub() { JSONObject o = other(); return o == null ? null : o.optString("pub", null); }
-    public String otherName() { JSONObject o = other(); return o == null ? "your contact" : o.optString("name", "your contact"); }
-    public boolean joined() { return otherPub() != null; }
+    public void setMembers(JSONArray a) { p.edit().putString("members", a.toString()).apply(); }
+    /** Everyone except me. */
+    public java.util.List<JSONObject> others() {
+        java.util.List<JSONObject> out = new java.util.ArrayList<>();
+        JSONArray a = members();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject m = a.optJSONObject(i);
+            if (m != null && !m.optBoolean("me") && !m.optString("id").equals(memberId())) out.add(m);
+        }
+        return out;
+    }
+    public JSONObject member(String id) {
+        JSONArray a = members();
+        for (int i = 0; i < a.length(); i++) { JSONObject m = a.optJSONObject(i); if (m != null && id != null && id.equals(m.optString("id"))) return m; }
+        return null;
+    }
+    public boolean hasOthers() { return !others().isEmpty(); }
+    /** "Sara", "Sara and Leo", "Sara, Leo and Mia" — or "your circle". */
+    public String othersLabel() {
+        java.util.List<JSONObject> o = others();
+        if (o.isEmpty()) return "your circle";
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < o.size(); i++) {
+            if (i > 0) b.append(i == o.size() - 1 ? " and " : ", ");
+            b.append(o.get(i).optString("name"));
+        }
+        return b.toString();
+    }
 
     // my check-ins
     public boolean active() { return p.getBoolean("active", false); }
@@ -51,18 +77,18 @@ public final class Store {
     public synchronized JSONArray history() {
         try { return new JSONArray(p.getString("history", "[]")); } catch (Exception e) { return new JSONArray(); }
     }
-    /** Adds {id, from:"me"|"other", m, t, loc?}; keeps the newest 60; ignores duplicate ids. */
+    /** Adds {id, from (name or "me"), m, t, loc?}; keeps newest 80; ignores duplicate ids. */
     public synchronized void addHistory(JSONObject m) {
         JSONArray a = history(), out = new JSONArray();
         long id = m.optLong("id", -1);
-        for (int i = 0; i < a.length(); i++) if (id > 0 && a.optJSONObject(i) != null && a.optJSONObject(i).optLong("id") == id) return;
+        for (int i = 0; i < a.length(); i++) { JSONObject x = a.optJSONObject(i); if (id > 0 && x != null && x.optLong("id") == id) return; }
         a.put(m);
-        for (int i = Math.max(0, a.length() - 60); i < a.length(); i++) out.put(a.opt(i));
+        for (int i = Math.max(0, a.length() - 80); i < a.length(); i++) out.put(a.opt(i));
         p.edit().putString("history", out.toString()).apply();
     }
 
-    public void clearPairing() {
-        p.edit().remove("pair_id").remove("token").remove("invite_link").remove("other").remove("history")
-                .remove("last_event").putBoolean("active", false).apply();
+    public void clearCircle() {
+        p.edit().remove("circle_id").remove("member_id").remove("token").remove("invite_link").remove("members")
+                .remove("history").remove("last_event").putBoolean("active", false).apply();
     }
 }
