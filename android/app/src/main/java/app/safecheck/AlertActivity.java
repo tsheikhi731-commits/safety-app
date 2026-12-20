@@ -54,6 +54,7 @@ public class AlertActivity extends Activity {
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(pi)
                 .setFullScreenIntent(pi, true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC) // readable on the lock screen in an emergency
                 .setOngoing(true)
                 .build();
         c.getSystemService(NotificationManager.class).notify(Notify.ID_ALERT, n);

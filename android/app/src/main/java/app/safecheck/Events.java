@@ -39,7 +39,7 @@ public final class Events {
     static void send(Context c, String text) throws Exception {
         Store s = new Store(c);
         if (!s.hasOthers()) throw new Exception("Nobody else in your circle yet");
-        JSONObject plain = new JSONObject().put("m", text).put("t", System.currentTimeMillis());
+        JSONObject plain = new JSONObject().put("m", text).put("t", System.currentTimeMillis()).put("n", s.myName());
         if ("Help".equals(text) || "Police".equals(text)) plain.put("loc", Loc.snapshot(c, "msg"));
         JSONObject r = Api.call(Api.me(s, "send").put("sealed", Api.sealForAll(s, plain)));
         JSONObject h = new JSONObject().put("id", r.optLong("id")).put("from", "me").put("m", text).put("t", plain.getLong("t"));

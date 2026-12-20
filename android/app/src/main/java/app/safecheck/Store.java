@@ -19,9 +19,27 @@ public final class Store {
     public void setInviteLink(String l) { p.edit().putString("invite_link", l).apply(); }
     public String myName() { return p.getString("my_name", ""); }
     public String myPub() { return p.getString("my_pub", null); }
-    public String myPriv() { return p.getString("my_priv", null); }
+    private String privCache;
+    /** Private key, kept encrypted by the Android Keystore (old plain copies are migrated on first use). */
+    public synchronized String myPriv() {
+        if (privCache != null) return privCache;
+        try {
+            String plain = p.getString("my_priv", null);
+            if (plain != null) { // migrate from older versions
+                p.edit().putString("my_priv_enc", KeyVault.seal(plain)).remove("my_priv").apply();
+                return privCache = plain;
+            }
+            String enc = p.getString("my_priv_enc", null);
+            return enc == null ? null : (privCache = KeyVault.open(enc));
+        } catch (Exception e) { return null; }
+    }
     public void setMyName(String n) { p.edit().putString("my_name", n).apply(); }
-    public void setMyKeys(String pub, String priv) { p.edit().putString("my_pub", pub).putString("my_priv", priv).apply(); }
+    public synchronized void setMyKeys(String pub, String priv) {
+        try {
+            p.edit().putString("my_pub", pub).putString("my_priv_enc", KeyVault.seal(priv)).remove("my_priv").apply();
+            privCache = priv;
+        } catch (Exception e) { throw new RuntimeException("Couldn't protect the key", e); }
+    }
     public void saveCircle(String circle, String member, String token, String link) {
         p.edit().putString("circle_id", circle).putString("member_id", member).putString("token", token)
                 .putString("invite_link", link).remove("members").remove("history").remove("last_event").apply();

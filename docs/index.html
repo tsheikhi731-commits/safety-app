@@ -350,7 +350,7 @@ async function sos() {
 async function sendText(text, btn) {
   btn.disabled = true;
   try {
-    const plain = { m: text, t: Date.now() };
+    const plain = { m: text, t: Date.now(), n: P.name };
     if (text === "Help" || text === "Police") plain.loc = await getLocation();
     await api(me("send", { sealed: await sealForAll(plain) }));
     await pollEvents(0);

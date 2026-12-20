@@ -19,7 +19,7 @@ self.addEventListener("push", (e) => {
     if (d.type === "text" && d.sealed) {
       try {
         const plain = JSON.parse(await scOpen(await getKey(), d.sealed));
-        body = plain.m + (plain.loc && plain.loc.lat != null ? " 📍" : "");
+        body = (plain.n ? plain.n + ": " : "") + plain.m + (plain.loc && plain.loc.lat != null ? " 📍" : "");
       } catch { body = "New message"; }
     }
     const urgent = d.alert || d.type === "prompt";

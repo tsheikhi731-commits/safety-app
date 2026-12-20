@@ -78,8 +78,8 @@ async function emit(from: any, type: string, sealed: Record<string, unknown> | n
   if (push) {
     for (const o of await members(from.circle_id)) {
       if (o.id === from.id) continue;
-      results[o.name] = await webPush(o, { ...push, type, from: from.name, from_id: from.id, id: data.id,
-        sealed: sealed ? sealed[o.id] ?? null : null });
+      // No names in push payloads: they pass through Google/Apple push servers.
+      results[o.name] = await webPush(o, { ...push, type, id: data.id, sealed: sealed ? sealed[o.id] ?? null : null });
     }
   }
   return { id: data.id, push: results };
@@ -92,8 +92,8 @@ async function release(m: any, reason: "sos" | "missed") {
     push_count: (m.push_count ?? 0) + 1,
   }).eq("id", m.id);
   return await emit(m, reason, null, reason === "sos"
-    ? { title: `🆘 SOS from ${m.name}`, body: `${m.name} needs help. Open SafeCheck to see where they are.`, alert: true }
-    : { title: `⚠️ ${m.name} didn't check in`, body: `Open SafeCheck to see ${m.name}'s last location.`, alert: true });
+    ? { title: "🆘 SafeCheck: SOS alert", body: "Someone in your circle needs help. Open SafeCheck now.", alert: true }
+    : { title: "⚠️ SafeCheck: missed check-in", body: "Someone in your circle didn't check in. Open SafeCheck now.", alert: true });
 }
 
 function view(m: any, viewerId: string) {
@@ -175,7 +175,7 @@ Deno.serve(async (req) => {
       }).select("*").single();
       if (error) throw error;
       if (list.length + 1 >= MAX) await db.from("circles").update({ invite_hash: null }).eq("id", c.id);
-      await emit(m, "joined", null, { title: `${name} joined your SafeCheck circle`, body: "Compare safety codes once." });
+      await emit(m, "joined", null, { title: "SafeCheck", body: "Someone joined your circle. Compare safety codes once." });
       return json({ member_id: m.id, token });
     }
 
@@ -214,7 +214,7 @@ Deno.serve(async (req) => {
         };
         if (okMap(b.payload)) { upd.payload = b.payload; upd.payload_at = iso(Date.now()); }
         await db.from("cmembers").update(upd).eq("id", m.id);
-        if (m.released) await emit(m, "ok", null, { title: `✅ ${m.name} is OK`, body: "They just checked in." });
+        if (m.released) await emit(m, "ok", null, { title: "✅ SafeCheck", body: "Everyone's OK again — they just checked in." });
         return json({ ok: true, next_due: upd.next_due });
       }
 
@@ -229,10 +229,10 @@ Deno.serve(async (req) => {
 
       case "send":
         if (!okMap(b.sealed)) return json({ error: "bad message" }, 400);
-        return json({ ok: true, ...(await emit(m, "text", b.sealed, { title: m.name, body: "New message" })) });
+        return json({ ok: true, ...(await emit(m, "text", b.sealed, { title: "SafeCheck", body: "New message" })) });
 
       case "test":
-        return json({ ok: true, ...(await emit(m, "test", null, { title: `Test from ${m.name}`, body: "This is only a test. No action needed." })) });
+        return json({ ok: true, ...(await emit(m, "test", null, { title: "SafeCheck test", body: "This is only a test. No action needed." })) });
 
       case "events": {
         // Long poll: waits up to `wait` s (max 110; keeps us far below the free plan's 500k calls/month) for something from someone else.
@@ -252,7 +252,7 @@ Deno.serve(async (req) => {
 
       case "leave":
         await db.from("cmembers").delete().eq("id", m.id);
-        await emit(m, "left", null, { title: `${m.name} left your SafeCheck circle`, body: "" });
+        await emit(m, "left", null, { title: "SafeCheck", body: "Someone left your circle." });
         return json({ ok: true });
 
       default:
