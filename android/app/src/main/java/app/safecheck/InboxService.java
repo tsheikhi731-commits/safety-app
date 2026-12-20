@@ -33,12 +33,12 @@ public class InboxService extends Service {
         PendingIntent sos = PendingIntent.getActivity(this, 55,
                 new Intent(this, SosActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Action.Builder ab = new Notification.Action.Builder(null, "🆘 SOS", sos);
+        Notification.Action.Builder ab = new Notification.Action.Builder(null, "🔴 Alert", sos);
         if (Build.VERSION.SDK_INT >= 31) ab.setAuthenticationRequired(false);
         Notification n = new Notification.Builder(this, Scheduler.CH_SOSBTN)
                 .setSmallIcon(R.drawable.ic_notif)
-                .setContentTitle("SafeCheck is on")
-                .setContentText("Tap 🆘 SOS for help — works from the lock screen")
+                .setContentTitle("Project Sharing")
+                .setContentText("Tap for quick actions")
                 .setOngoing(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(sos)

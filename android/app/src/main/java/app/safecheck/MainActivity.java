@@ -132,9 +132,9 @@ public class MainActivity extends Activity {
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.CENTER_HORIZONTAL);
         TextView ttl = new TextView(this);
-        ttl.setText("SafeCheck"); ttl.setTextSize(28); ttl.setTypeface(Typeface.DEFAULT_BOLD); ttl.setTextColor(night ? 0xFFF9A8D4 : PINK);
+        ttl.setText("Project Sharing"); ttl.setTextSize(28); ttl.setTypeface(Typeface.DEFAULT_BOLD); ttl.setTextColor(night ? 0xFFF9A8D4 : PINK);
         TextView sub = new TextView(this);
-        sub.setText("Look out for each other 💜"); sub.setTextSize(14); sub.setTextColor(GREY);
+        sub.setText("Shared with your group 💜"); sub.setTextSize(14); sub.setTextColor(GREY);
         mid.addView(ttl); mid.addView(sub);
         head.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
         android.widget.ImageView d2 = new android.widget.ImageView(this);
@@ -217,7 +217,7 @@ public class MainActivity extends Activity {
 
     private void renderWaiting() {
         card("Your circle is ready — invite up to 4 people", "Send them the invite. On iPhone they use the web page; "
-                + "on Android they can install SafeCheck too and paste the link. One link works for everyone.", 0xFFFFE4E6);
+                + "on Android they can install this app too and paste the link. One link works for everyone.", 0xFFFFE4E6);
         inviteButtons();
         gap(14);
         button("🆘  SOS", RED, v -> new AlertDialog.Builder(this).setTitle("SOS isn't active yet")
@@ -254,9 +254,9 @@ public class MainActivity extends Activity {
                 int col = !o.optBoolean("active") ? 0xFFC4B5FD : 0xFFEC4899;
                 if (live != null && live.has("lat")) {
                     st = "📍 Sharing live location — tap to open map\n(updated " + time(o.optString("live_at")) + ", until " + time(o.optString("live_until")) + ")\n" + st;
-                    double la = live.optDouble("lat"), lo = live.optDouble("lon");
-                    personCard(nm, st, 0xFF7C3AED, 0xFFF3E8FF).setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
-                            Uri.parse("geo:" + la + "," + lo + "?q=" + la + "," + lo + "(" + Uri.encode(nm) + ")"))));
+                    String lid = o.optString("id");
+                    personCard(nm, st, 0xFF7C3AED, 0xFFF3E8FF).setOnClickListener(v -> startActivity(new Intent(this, MapActivity.class)
+                            .putExtra("mode", "live").putExtra("member", lid).putExtra("name", nm)));
                 } else personCard(nm, st, col, 0xFFF3E8FF);
             }
         }
@@ -386,8 +386,10 @@ public class MainActivity extends Activity {
             TextView tv = text((me ? "You" : m.optString("from")) + " · " + tf.format(new Date(m.optLong("t"))) + ":  " + m.optString("m")
                     + (m.has("loc") ? "  📍" : ""), 15, me ? GREY : TXT, !me);
             JSONObject loc = m.optJSONObject("loc");
-            if (loc != null && loc.has("lat")) tv.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("geo:" + loc.optDouble("lat") + "," + loc.optDouble("lon") + "?q=" + loc.optDouble("lat") + "," + loc.optDouble("lon")))));
+            String who = me ? "You" : m.optString("from");
+            if (loc != null && loc.has("lat")) tv.setOnClickListener(v -> startActivity(new Intent(this, MapActivity.class)
+                    .putExtra("mode", "point").putExtra("name", who).putExtra("lat", loc.optDouble("lat")).putExtra("lon", loc.optDouble("lon"))
+                    .putExtra("info", "Sent with \"" + m.optString("m") + "\"")));
         }
 
         // ---- settings ----
@@ -472,7 +474,7 @@ public class MainActivity extends Activity {
     }
 
     private void shareInvite() {
-        String msg = "Join my SafeCheck circle so we can look out for each other. Open this link (iPhone: in Safari): " + s.inviteLink();
+        String msg = "Join my Project Sharing group (iPhone: open in Safari): " + s.inviteLink();
         startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
                 .putExtra(Intent.EXTRA_TEXT, msg), "Send invite"));
     }

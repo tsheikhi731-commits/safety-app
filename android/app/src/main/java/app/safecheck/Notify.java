@@ -28,7 +28,7 @@ final class Notify {
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(openApp(c))
-                .addAction(new Notification.Action.Builder(null, "✅ I'm OK", ok).build())
+                .addAction(new Notification.Action.Builder(null, "✅ Confirm", ok).build())
                 .setAutoCancel(true)
                 .build();
         nm(c).notify(ID_PROMPT, n);
@@ -38,7 +38,7 @@ final class Notify {
         Scheduler.channels(c);
         Notification.Builder b = new Notification.Builder(c, Scheduler.CH_MSG)
                 .setSmallIcon(R.drawable.ic_notif)
-                .setContentTitle("SafeCheck message")
+                .setContentTitle("Project Sharing")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_MESSAGE)

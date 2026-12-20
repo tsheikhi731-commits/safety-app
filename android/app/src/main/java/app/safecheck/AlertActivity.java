@@ -42,7 +42,8 @@ public class AlertActivity extends Activity {
 
     /** Pops the alert over everything (full-screen notification; opens directly if possible). */
     static void raise(Context c, String type, String memberId, String name) {
-        String title = "sos".equals(type) ? "🆘 SOS from " + name : "⚠️ " + name + " didn't check in";
+        // Discreet wording: this can be seen on the lock screen.
+        String title = "sos".equals(type) ? "🔴 Urgent: " + name : "🟠 No update from " + name;
         Intent open = new Intent(c, AlertActivity.class).putExtra("type", type).putExtra("member", memberId).putExtra("name", name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, 99, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -50,7 +51,7 @@ public class AlertActivity extends Activity {
         Notification n = new Notification.Builder(c, Scheduler.CH_ALERT)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(title)
-                .setContentText("Tap to see their location")
+                .setContentText("Tap to open")
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setContentIntent(pi)
                 .setFullScreenIntent(pi, true)
@@ -108,8 +109,9 @@ public class AlertActivity extends Activity {
             double lat = loc.optDouble("lat"), lon = loc.optDouble("lon");
             text("📍 Location (±" + loc.optInt("acc") + " m), " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(loc.optLong("t")))
                     + (loc.has("batt") ? " · battery " + loc.optInt("batt") + "%" : ""), 16, false);
-            button("Open in Maps", Color.WHITE, 0xFFB91C1C, () ->
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + lat + "," + lon + "?q=" + lat + "," + lon + "(" + Uri.encode(who) + ")"))));
+            String mid = getIntent().getStringExtra("member");
+            button("Show on map", Color.WHITE, 0xFFB91C1C, () ->
+                    startActivity(new Intent(this, MapActivity.class).putExtra("mode", "alert").putExtra("member", mid).putExtra("name", who)));
         } else {
             text("Getting their location…", 16, false);
         }

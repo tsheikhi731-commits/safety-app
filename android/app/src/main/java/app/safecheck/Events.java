@@ -145,7 +145,7 @@ public final class Events {
                     Notify.info(c, "Test from " + who, "Alerts work. No action needed.");
                     break;
                 case "live_start":
-                    Notify.info(c, "📍 " + who + " is sharing live location", "Open SafeCheck to see it on the map.");
+                    Notify.info(c, "📍 " + who + " is sharing their location", "Open Project Sharing to see the map.");
                     break;
             }
         }

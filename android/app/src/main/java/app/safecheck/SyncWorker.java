@@ -77,7 +77,7 @@ public class SyncWorker extends Worker {
                 case "sos":
                     if (!s.paired()) return Result.success();
                     Events.sos(c);
-                    Notify.info(c, "SOS sent ✓", s.othersLabel() + " have been alerted.");
+                    Notify.info(c, "Sent ✓", s.othersLabel() + " notified.");
                     break;
                 case "msg":
                     if (!s.paired()) return Result.success();

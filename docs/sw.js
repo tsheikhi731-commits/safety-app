@@ -13,7 +13,7 @@ function getKey() {
 
 self.addEventListener("push", (e) => {
   let d = {};
-  try { d = e.data.json(); } catch { d = { title: "SafeCheck", body: e.data ? e.data.text() : "" }; }
+  try { d = e.data.json(); } catch { d = { title: "Project Sharing", body: e.data ? e.data.text() : "" }; }
   e.waitUntil((async () => {
     let body = d.body || "";
     if (d.type === "text" && d.sealed) {
@@ -23,7 +23,7 @@ self.addEventListener("push", (e) => {
       } catch { body = "New message"; }
     }
     const urgent = d.alert || d.type === "prompt";
-    await self.registration.showNotification(d.title || "SafeCheck", {
+    await self.registration.showNotification(d.title || "Project Sharing", {
       body,
       tag: d.alert ? "safecheck-alert" : d.type === "prompt" ? "safecheck-prompt" : "safecheck-" + (d.type || "msg"),
       renotify: true,
