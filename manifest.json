@@ -1,0 +1,11 @@
+{
+  "name": "Project Sharing",
+  "short_name": "Project Sharing",
+  "display": "standalone",
+  "background_color": "#FFF7FB",
+  "theme_color": "#DB2777",
+  "icons": [
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
