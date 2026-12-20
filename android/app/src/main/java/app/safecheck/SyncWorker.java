@@ -17,37 +17,30 @@ import org.json.JSONObject;
 
 import java.util.concurrent.TimeUnit;
 
-/**
- * Talks to the server in the background, retrying until the network is back.
- * kind = "ok"     -> I'm OK: send fresh encrypted location + next due time
- *        "prompt" -> prompt shown: upload encrypted location in case I don't answer
- *        "sos"    -> alert my friend right now
- *        "stop"   -> turn check-ins off
- */
+/** Background server calls that retry until the network is back. */
 public class SyncWorker extends Worker {
     public SyncWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
 
-    static void enqueue(Context c, String kind) {
-        Store s = new Store(c);
-        OneTimeWorkRequest r = new OneTimeWorkRequest.Builder(SyncWorker.class)
-                // Credentials travel with the job so "stop" still works after the pairing is cleared.
-                .setInputData(new Data.Builder().putString("kind", kind)
-                        .putString("pair_id", s.pairId()).putString("owner_token", s.ownerToken()).build())
-                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(BackoffPolicy.LINEAR, 20, TimeUnit.SECONDS)
-                .build();
-        // "ok" and "stop" share one queue so the latest state always wins.
-        String q = ("ok".equals(kind) || "stop".equals(kind)) ? "sync-state" : "sync-" + kind;
-        WorkManager.getInstance(c).enqueueUniqueWork(q, ExistingWorkPolicy.REPLACE, r);
-    }
-
-    static void enqueueMessage(Context c, String text) {
-        OneTimeWorkRequest r = new OneTimeWorkRequest.Builder(SyncWorker.class)
-                .setInputData(new Data.Builder().putString("kind", "msg").putString("text", text).build())
+    private static OneTimeWorkRequest req(Data d) {
+        return new OneTimeWorkRequest.Builder(SyncWorker.class)
+                .setInputData(d)
                 .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
                 .build();
-        WorkManager.getInstance(c).enqueueUniqueWork("msg-" + System.nanoTime(), ExistingWorkPolicy.KEEP, r);
+    }
+
+    /** kind: ok | stop | prompt | sos */
+    static void enqueue(Context c, String kind) {
+        Store s = new Store(c);
+        Data d = new Data.Builder().putString("kind", kind)
+                .putString("pair_id", s.pairId()).putString("token", s.token()).build();
+        String q = ("ok".equals(kind) || "stop".equals(kind)) ? "sync-state" : "sync-" + kind;
+        WorkManager.getInstance(c).enqueueUniqueWork(q, ExistingWorkPolicy.REPLACE, req(d));
+    }
+
+    static void enqueueMessage(Context c, String text) {
+        Data d = new Data.Builder().putString("kind", "msg").putString("text", text).build();
+        WorkManager.getInstance(c).enqueueUniqueWork("msg-" + System.nanoTime(), ExistingWorkPolicy.KEEP, req(d));
     }
 
     @NonNull @Override
@@ -56,48 +49,45 @@ public class SyncWorker extends Worker {
         Store s = new Store(c);
         String kind = getInputData().getString("kind");
         if (kind == null) return Result.success();
-        if (s.pairId() == null && !"stop".equals(kind)) return Result.success();
-        if ("stop".equals(kind) && getInputData().getString("pair_id") == null) return Result.success();
         try {
             switch (kind) {
                 case "ok": {
-                    JSONObject b = Api.owner(s, "checkin")
-                            .put("active", s.active())
-                            .put("interval_min", s.intervalMin())
-                            .put("grace_min", Scheduler.GRACE_MIN)
-                            .put("next_due", iso(s.nextDue()));
-                    JSONObject sealed = Api.seal(s, Loc.snapshot(c, "ok"));
+                    if (!s.paired()) return Result.success();
+                    JSONObject b = Api.me(s, "checkin").put("active", s.active()).put("interval_min", s.intervalMin())
+                            .put("grace_min", Scheduler.GRACE_MIN);
+                    if (s.active()) b.put("next_due", iso(s.nextDue()));
+                    JSONObject sealed = Api.sealForOther(s, Loc.snapshot(c, "ok"));
                     if (sealed != null) b.put("payload", sealed);
                     Api.call(b);
                     s.setInSync(true);
                     break;
                 }
-                case "stop":
-                    Api.call(new JSONObject().put("action", "checkin").put("active", false)
-                            .put("pair_id", getInputData().getString("pair_id"))
-                            .put("owner_token", getInputData().getString("owner_token")));
+                case "stop": {
+                    String pid = getInputData().getString("pair_id"), tk = getInputData().getString("token");
+                    if (pid == null || tk == null) return Result.success();
+                    Api.call(new JSONObject().put("action", "checkin").put("active", false).put("pair_id", pid).put("token", tk));
                     break;
+                }
                 case "prompt": {
-                    JSONObject sealed = Api.seal(s, Loc.snapshot(c, "prompt"));
-                    if (sealed != null) Api.call(Api.owner(s, "location").put("payload", sealed));
+                    if (!s.paired()) return Result.success();
+                    JSONObject sealed = Api.sealForOther(s, Loc.snapshot(c, "prompt"));
+                    if (sealed != null) Api.call(Api.me(s, "location").put("payload", sealed));
                     break;
                 }
+                case "sos":
+                    if (!s.paired()) return Result.success();
+                    Events.sos(c);
+                    Notify.info(c, "SOS sent ✓", s.otherName() + " has been alerted.");
+                    break;
                 case "msg":
-                    Messages.send(c, getInputData().getString("text"));
-                    c.sendBroadcast(new android.content.Intent(MainActivity.REFRESH).setPackage(c.getPackageName()));
+                    if (!s.paired()) return Result.success();
+                    Events.send(c, getInputData().getString("text"));
+                    Events.broadcastRefresh(c);
                     break;
-                case "sos": {
-                    JSONObject b = Api.owner(s, "sos");
-                    JSONObject sealed = Api.seal(s, Loc.snapshot(c, "sos"));
-                    if (sealed != null) b.put("payload", sealed);
-                    Api.call(b);
-                    Notify.info(c, "SOS sent", "Your friend has been alerted with your location.");
-                    break;
-                }
             }
             return Result.success();
         } catch (Exception e) {
-            if (getRunAttemptCount() > 2 && ("ok".equals(kind) || "sos".equals(kind) || "msg".equals(kind))) {
+            if (getRunAttemptCount() == 2 && !"prompt".equals(kind)) {
                 Notify.info(c, "Couldn't reach the server", "Still trying. Check your internet connection.");
             }
             return getRunAttemptCount() < 40 ? Result.retry() : Result.failure();

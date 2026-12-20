@@ -15,6 +15,7 @@ public final class Scheduler {
     static final String CH_PROMPT = "prompt";
     static final String CH_INFO = "info";
     static final String CH_MSG = "msg";
+    static final String CH_ALERT = "alert";
     static final int GRACE_MIN = 10; // server alerts friend this long after a missed prompt
 
     static void channels(Context c) {
@@ -28,6 +29,13 @@ public final class Scheduler {
         p.setBypassDnd(true);
         nm.createNotificationChannel(p);
         nm.createNotificationChannel(new NotificationChannel(CH_INFO, "Status", NotificationManager.IMPORTANCE_LOW));
+        NotificationChannel a = new NotificationChannel(CH_ALERT, "SOS and missed check-ins", NotificationManager.IMPORTANCE_HIGH);
+        a.setDescription("Pops up when your contact needs help.");
+        a.enableVibration(true);
+        a.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build());
+        a.setBypassDnd(true);
+        nm.createNotificationChannel(a);
         NotificationChannel m = new NotificationChannel(CH_MSG, "Messages from your friend", NotificationManager.IMPORTANCE_HIGH);
         m.enableVibration(true);
         nm.createNotificationChannel(m);

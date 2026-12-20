@@ -18,8 +18,7 @@ public class InboxService extends Service {
     private Thread loop;
 
     static void start(Context c) {
-        Store s = new Store(c);
-        if (s.pairId() == null || s.friendPub() == null) return;
+        if (!new Store(c).paired()) return;
         try {
             c.startForegroundService(new Intent(c, InboxService.class));
         } catch (Exception ignored) { } // e.g. not allowed from background right now; app will retry on open
@@ -33,7 +32,7 @@ public class InboxService extends Service {
         Notification n = new Notification.Builder(this, Scheduler.CH_INFO)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle("SafeCheck is on")
-                .setContentText("Ready for check-ins and messages")
+                .setContentText("Watching for SOS, check-ins and messages")
                 .setOngoing(true)
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                         PendingIntent.FLAG_IMMUTABLE))
@@ -45,10 +44,9 @@ public class InboxService extends Service {
             running = true;
             loop = new Thread(() -> {
                 while (running) {
-                    Store s = new Store(this);
-                    if (s.pairId() == null || s.friendPub() == null) { stopSelf(); return; }
+                    if (!new Store(this).paired()) { stopSelf(); return; }
                     try {
-                        if (Messages.poll(this, 25) > 0) sendBroadcast(new Intent(MainActivity.REFRESH).setPackage(getPackageName()));
+                        Events.poll(this, 25);
                     } catch (Exception e) {
                         try { Thread.sleep(15000); } catch (InterruptedException ie) { return; }
                     }

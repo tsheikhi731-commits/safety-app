@@ -20,21 +20,21 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (OK.equals(a)) { checkIn(c); return; }
         if (REPLY.equals(a)) {
             c.getSystemService(android.app.NotificationManager.class).cancel(Notify.ID_MSG);
-            SyncWorker.enqueueMessage(c, i.getStringExtra("text"));
-            if ("Yes".equals(i.getStringExtra("text"))) checkIn(c);
+            String text = i.getStringExtra("text");
+            SyncWorker.enqueueMessage(c, text);
+            if ("Yes".equals(text) && s.active()) checkIn(c);
             return;
         }
         if (!s.active()) return;
         long due = i.getLongExtra("due", 0);
-        if (due != s.nextDue()) return; // stale alarm from an older schedule
-
+        if (due != s.nextDue()) return; // stale alarm
         if (PROMPT.equals(a)) {
             Notify.prompt(c, "Are you OK?",
-                    "Tap \"I'm OK\". If you don't answer within " + Scheduler.GRACE_MIN + " minutes, your friend will be alerted.");
+                    "Tap \"I'm OK\". If you don't answer within " + Scheduler.GRACE_MIN + " minutes, " + s.otherName() + " will be alerted.");
             SyncWorker.enqueue(c, "prompt");
         } else if (REMIND.equals(a)) {
             Notify.prompt(c, "⚠️ Last chance to check in",
-                    "Your friend will be alerted in about " + (Scheduler.GRACE_MIN - 5) + " minutes unless you tap \"I'm OK\".");
+                    s.otherName() + " will be alerted in about " + (Scheduler.GRACE_MIN - 5) + " minutes unless you tap \"I'm OK\".");
         }
     }
 
@@ -42,7 +42,6 @@ public class AlarmReceiver extends BroadcastReceiver {
     static long checkIn(Context c) {
         Store s = new Store(c);
         long next = System.currentTimeMillis() + s.intervalMin() * 60_000L;
-        s.setLastOk(System.currentTimeMillis());
         if (s.active()) {
             s.setNextDue(next);
             Scheduler.schedule(c, next);

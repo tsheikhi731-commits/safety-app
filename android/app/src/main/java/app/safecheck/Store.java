@@ -3,53 +3,66 @@ package app.safecheck;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/** Small wrapper around the app's private settings. */
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** App settings and cached state (private to this app). */
 public final class Store {
     private final SharedPreferences p;
+    public Store(Context c) { p = c.getSharedPreferences("safecheck2", Context.MODE_PRIVATE); }
 
-    public Store(Context c) { p = c.getSharedPreferences("safecheck", Context.MODE_PRIVATE); }
-
+    // identity / pairing
     public String pairId() { return p.getString("pair_id", null); }
-    public String ownerToken() { return p.getString("owner_token", null); }
+    public String token() { return p.getString("token", null); }
     public String inviteLink() { return p.getString("invite_link", null); }
-    public String friendPub() { return p.getString("friend_pub", null); }
-    public String friendName() { return p.getString("friend_name", null); }
-    public boolean friendAlertsOn() { return p.getBoolean("friend_push", false); }
-    public void setFriend(String name, boolean pushOn) { p.edit().putString("friend_name", name).putBoolean("friend_push", pushOn).apply(); }
-    public String ownerPub() { return p.getString("owner_pub", null); }
-    public String ownerPriv() { return p.getString("owner_priv", null); }
-    public void setOwnerKeys(String pub, String priv) { p.edit().putString("owner_pub", pub).putString("owner_priv", priv).apply(); }
-    public boolean ownerKeyUploaded() { return p.getBoolean("owner_key_up", false); }
-    public void setOwnerKeyUploaded(boolean b) { p.edit().putBoolean("owner_key_up", b).apply(); }
-    public long lastMsgId() { return p.getLong("last_msg", 0); }
-    public void setLastMsgId(long id) { p.edit().putLong("last_msg", id).apply(); }
-    /** Decrypted message history, newest last, max 40. Each: {id, from:"me"|"friend", m, t}. */
-    public synchronized org.json.JSONArray history() {
-        try { return new org.json.JSONArray(p.getString("history", "[]")); } catch (Exception e) { return new org.json.JSONArray(); }
+    public String myName() { return p.getString("my_name", ""); }
+    public String myPub() { return p.getString("my_pub", null); }
+    public String myPriv() { return p.getString("my_priv", null); }
+    public void setMyName(String n) { p.edit().putString("my_name", n).apply(); }
+    public void setMyKeys(String pub, String priv) { p.edit().putString("my_pub", pub).putString("my_priv", priv).apply(); }
+    public void savePair(String id, String token, String link) {
+        p.edit().putString("pair_id", id).putString("token", token).putString("invite_link", link)
+                .remove("other").remove("history").remove("last_event").apply();
     }
-    public synchronized void addHistory(org.json.JSONObject m) {
-        org.json.JSONArray a = history(), out = new org.json.JSONArray();
+    public boolean paired() { return pairId() != null && token() != null; }
+
+    // the other member, as last seen from the server ("status" -> other)
+    public JSONObject other() {
+        try { String s = p.getString("other", null); return s == null ? null : new JSONObject(s); } catch (Exception e) { return null; }
+    }
+    public void setOther(JSONObject o) { p.edit().putString("other", o == null ? null : o.toString()).apply(); }
+    public String otherPub() { JSONObject o = other(); return o == null ? null : o.optString("pub", null); }
+    public String otherName() { JSONObject o = other(); return o == null ? "your contact" : o.optString("name", "your contact"); }
+    public boolean joined() { return otherPub() != null; }
+
+    // my check-ins
+    public boolean active() { return p.getBoolean("active", false); }
+    public void setActive(boolean a) { p.edit().putBoolean("active", a).apply(); }
+    public int intervalMin() { return p.getInt("interval", 30); }
+    public void setInterval(int m) { p.edit().putInt("interval", m).apply(); }
+    public long nextDue() { return p.getLong("next_due", 0); }
+    public void setNextDue(long t) { p.edit().putLong("next_due", t).apply(); }
+    public boolean inSync() { return p.getBoolean("in_sync", true); }
+    public void setInSync(boolean s) { p.edit().putBoolean("in_sync", s).apply(); }
+
+    // events / messages
+    public long lastEventId() { return p.getLong("last_event", 0); }
+    public void setLastEventId(long id) { p.edit().putLong("last_event", id).apply(); }
+    public synchronized JSONArray history() {
+        try { return new JSONArray(p.getString("history", "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+    /** Adds {id, from:"me"|"other", m, t, loc?}; keeps the newest 60; ignores duplicate ids. */
+    public synchronized void addHistory(JSONObject m) {
+        JSONArray a = history(), out = new JSONArray();
+        long id = m.optLong("id", -1);
+        for (int i = 0; i < a.length(); i++) if (id > 0 && a.optJSONObject(i) != null && a.optJSONObject(i).optLong("id") == id) return;
         a.put(m);
-        for (int i = Math.max(0, a.length() - 40); i < a.length(); i++) out.put(a.opt(i));
+        for (int i = Math.max(0, a.length() - 60); i < a.length(); i++) out.put(a.opt(i));
         p.edit().putString("history", out.toString()).apply();
     }
-    public String name() { return p.getString("name", ""); }
-    public boolean active() { return p.getBoolean("active", false); }
-    public int intervalMin() { return p.getInt("interval", 30); }
-    public long nextDue() { return p.getLong("next_due", 0); }
-    public long lastOk() { return p.getLong("last_ok", 0); }
-    public boolean serverInSync() { return p.getBoolean("in_sync", true); }
 
-    public void savePair(String id, String owner, String link, String name) {
-        p.edit().putString("pair_id", id).putString("owner_token", owner)
-                .putString("invite_link", link).putString("name", name)
-                .remove("friend_pub").remove("friend_name").remove("friend_push").remove("history").remove("last_msg").putBoolean("active", false).apply();
+    public void clearPairing() {
+        p.edit().remove("pair_id").remove("token").remove("invite_link").remove("other").remove("history")
+                .remove("last_event").putBoolean("active", false).apply();
     }
-    public void setFriendPub(String k) { p.edit().putString("friend_pub", k).apply(); }
-    public void setActive(boolean a) { p.edit().putBoolean("active", a).apply(); }
-    public void setInterval(int m) { p.edit().putInt("interval", m).apply(); }
-    public void setNextDue(long t) { p.edit().putLong("next_due", t).apply(); }
-    public void setLastOk(long t) { p.edit().putLong("last_ok", t).apply(); }
-    public void setInSync(boolean s) { p.edit().putBoolean("in_sync", s).apply(); }
-    public void clear() { p.edit().clear().apply(); }
 }

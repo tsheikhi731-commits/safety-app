@@ -11,17 +11,17 @@ import java.nio.charset.StandardCharsets;
 
 /** Blocking calls to the SafeCheck server. Never call on the main thread. */
 public final class Api {
-    public static JSONObject call(JSONObject body) throws Exception {
-        URL url = new URL(BuildConfig.SERVER_URL + "/functions/v1/api");
+    public static JSONObject call(JSONObject body) throws Exception { return call(body, 20000); }
+
+    public static JSONObject call(JSONObject body, int readTimeoutMs) throws Exception {
+        URL url = new URL(BuildConfig.SERVER_URL + "/functions/v1/v2");
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
         c.setConnectTimeout(15000);
-        c.setReadTimeout(20000);
+        c.setReadTimeout(readTimeoutMs);
         c.setRequestMethod("POST");
         c.setDoOutput(true);
         c.setRequestProperty("Content-Type", "application/json");
-        try (OutputStream o = c.getOutputStream()) {
-            o.write(body.toString().getBytes(StandardCharsets.UTF_8));
-        }
+        try (OutputStream o = c.getOutputStream()) { o.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
         int code = c.getResponseCode();
         InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream();
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -37,14 +37,25 @@ public final class Api {
         return r;
     }
 
-    static JSONObject owner(Store s, String action) throws Exception {
-        return new JSONObject().put("action", action).put("pair_id", s.pairId()).put("owner_token", s.ownerToken());
+    static JSONObject me(Store s, String action) throws Exception {
+        return new JSONObject().put("action", action).put("pair_id", s.pairId()).put("token", s.token());
     }
 
-    /** Encrypts a location for the friend. Returns null if there is no friend key yet. */
-    static JSONObject seal(Store s, JSONObject plain) throws Exception {
-        if (s.friendPub() == null) return null;
-        Crypto.Sealed x = Crypto.seal(s.friendPub(), plain.toString());
+    static JSONObject sealed(Crypto.Sealed x) throws Exception {
         return new JSONObject().put("e", x.e).put("iv", x.iv).put("c", x.c);
+    }
+
+    /** Encrypts for the other member. Returns null if not connected yet. */
+    static JSONObject sealForOther(Store s, JSONObject plain) throws Exception {
+        if (s.otherPub() == null) return null;
+        return sealed(Crypto.seal(s.otherPub(), plain.toString()));
+    }
+
+    /** Makes sure this phone has its own key pair. */
+    static void ensureKeys(Store s) throws Exception {
+        if (s.myPub() == null) {
+            String[] k = Crypto.newKeyPair();
+            s.setMyKeys(k[0], k[1]);
+        }
     }
 }

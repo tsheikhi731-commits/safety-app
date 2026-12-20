@@ -3,9 +3,12 @@ package app.safecheck;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -27,23 +30,43 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.text.DateFormat;
 import java.util.Date;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     static final String REFRESH = "app.safecheck.REFRESH";
-    private final android.content.BroadcastReceiver refresher = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(android.content.Context c, Intent i) { render(); }
-    };
-    private static final int TEAL = 0xFF0F766E, RED = 0xFFB91C1C, GREY = 0xFF475569, BG = 0xFFF8FAFC;
+    private static final int TEAL = 0xFF0F766E, RED = 0xFFB91C1C, GREY = 0xFF475569, DARK = 0xFF334155, BG = 0xFFF8FAFC;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Store s;
     private LinearLayout root;
+    private String pendingInvite; // link received via deep link or paste
+    private String draft = "";    // text box survives re-renders
+
+    private final BroadcastReceiver refresher = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { softRender(); }
+    };
+
+    /** Re-draw unless the user is typing (re-drawing would close the keyboard). */
+    private void softRender() {
+        if (getCurrentFocus() instanceof EditText) return;
+        render();
+    }
+    private final Runnable poller = new Runnable() {
+        @Override public void run() {
+            if (s.paired()) io.execute(() -> {
+                try { Events.refreshStatus(MainActivity.this); ui.post(MainActivity.this::softRender); } catch (Exception ignored) { }
+            });
+            ui.postDelayed(this, 15000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle b) {
@@ -54,265 +77,316 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(BG);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int p = dp(20);
-        root.setPadding(p, dp(36), p, p);
+        int p = dp(18);
+        root.setPadding(p, dp(32), p, p);
         sv.addView(root);
         setContentView(sv);
+        takeInvite(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) { super.onNewIntent(i); takeInvite(i); render(); }
+
+    private void takeInvite(Intent i) {
+        Uri d = i == null ? null : i.getData();
+        if (d != null) pendingInvite = d.toString();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        render();
-        if (s.pairId() != null) refreshFriend(false);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(refresher, new android.content.IntentFilter(REFRESH), RECEIVER_NOT_EXPORTED);
-        else registerReceiver(refresher, new android.content.IntentFilter(REFRESH));
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(refresher, new IntentFilter(REFRESH), RECEIVER_NOT_EXPORTED);
+        else registerReceiver(refresher, new IntentFilter(REFRESH));
         InboxService.start(this);
-        io.execute(() -> { try { Messages.ensureKeys(this); } catch (Exception ignored) { } });
+        ui.post(poller);
+        render();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        ui.removeCallbacks(poller);
         try { unregisterReceiver(refresher); } catch (Exception ignored) { }
     }
 
-    // ---------- UI ----------
+    // ================= screens =================
 
     private void render() {
         root.removeAllViews();
         text("SafeCheck", 28, Color.BLACK, true);
-        text("Encrypted safety check-ins with your friend", 15, GREY, false);
-        gap(16);
-
-        if (s.pairId() == null) { renderSetup(); return; }
-        if (s.friendPub() == null) { renderWaiting(); return; }
-        renderMain();
+        text("Look out for each other — encrypted", 15, GREY, false);
+        gap(12);
+        if (!s.paired()) renderSetup();
+        else if (!s.joined()) renderWaiting();
+        else renderMain();
     }
 
     private void renderSetup() {
-        text("1. Your name (what your friend will see)", 16, Color.BLACK, true);
+        text("Your name", 16, Color.BLACK, true);
         EditText name = new EditText(this);
-        name.setHint("e.g. Taha");
+        name.setHint("e.g. Atoo");
+        name.setText(s.myName());
         name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         root.addView(name);
-        gap(12);
-        button("Create invite for my friend", TEAL, v -> {
-            String n = name.getText().toString().trim();
-            if (n.isEmpty()) { toast("Enter your name first"); return; }
-            v.setEnabled(false);
-            io.execute(() -> {
-                try {
-                    JSONObject r = Api.call(new JSONObject().put("action", "create").put("owner_name", n));
-                    String link = BuildConfig.FRIEND_PAGE + "#p=" + r.getString("pair_id") + "&i=" + r.getString("invite_token");
-                    s.savePair(r.getString("pair_id"), r.getString("owner_token"), link, n);
-                    ui.post(() -> { render(); shareInvite(); });
-                } catch (Exception e) {
-                    ui.post(() -> { v.setEnabled(true); toast("Couldn't reach the server: " + e.getMessage()); });
-                }
-            });
-        });
+        gap(8);
+
+        if (pendingInvite != null) {
+            card("Invite received ✓", "Enter your name and tap Join.", 0xFFCCFBF1);
+            button("Join", TEAL, v -> join(name.getText().toString().trim(), pendingInvite, v));
+        } else {
+            button("Create an invite", TEAL, v -> create(name.getText().toString().trim(), v));
+            gap(10);
+            text("Got an invite link? Paste it here:", 15, GREY, false);
+            EditText link = new EditText(this);
+            link.setHint("https://…#p=…&i=…");
+            link.setSingleLine(true);
+            root.addView(link);
+            button("Join with this invite", DARK, v -> join(name.getText().toString().trim(), link.getText().toString(), v));
+        }
         gap(16);
         permissionsSection();
     }
 
+    private void create(String name, View v) {
+        if (name.isEmpty()) { toast("Enter your name first"); return; }
+        v.setEnabled(false);
+        io.execute(() -> {
+            try {
+                Api.ensureKeys(s);
+                s.setMyName(name);
+                JSONObject r = Api.call(new JSONObject().put("action", "create").put("name", name)
+                        .put("pub", s.myPub()).put("platform", "android"));
+                String link = BuildConfig.FRIEND_PAGE + "#p=" + r.getString("pair_id") + "&i=" + r.getString("invite_token");
+                s.savePair(r.getString("pair_id"), r.getString("token"), link);
+                ui.post(() -> { render(); shareInvite(); InboxService.start(this); });
+            } catch (Exception e) {
+                ui.post(() -> { v.setEnabled(true); toast("Couldn't reach the server: " + e.getMessage()); });
+            }
+        });
+    }
+
+    private void join(String name, String link, View v) {
+        if (name.isEmpty()) { toast("Enter your name first"); return; }
+        Matcher m = Pattern.compile("p=([0-9a-f-]{36}).*?i=([A-Za-z0-9_-]{20,})").matcher(link == null ? "" : link);
+        if (!m.find()) { toast("That doesn't look like an invite link"); return; }
+        String pid = m.group(1), inv = m.group(2);
+        v.setEnabled(false);
+        io.execute(() -> {
+            try {
+                Api.ensureKeys(s);
+                s.setMyName(name);
+                JSONObject r = Api.call(new JSONObject().put("action", "join").put("pair_id", pid).put("invite_token", inv)
+                        .put("name", name).put("pub", s.myPub()).put("platform", "android"));
+                s.savePair(pid, r.getString("token"), null);
+                Events.refreshStatus(this);
+                pendingInvite = null;
+                ui.post(() -> { render(); InboxService.start(this); toast("Connected with " + s.otherName()); });
+            } catch (Exception e) {
+                ui.post(() -> { v.setEnabled(true); toast(e.getMessage()); });
+            }
+        });
+    }
+
     private void renderWaiting() {
-        text("2. Send the invite to your friend", 16, Color.BLACK, true);
-        text("She opens the link on her phone or computer and allows notifications (iPhone: she adds it to her Home Screen first). "
-                + "The link works once.", 15, GREY, false);
-        gap(10);
+        card("Waiting for your contact to join…", "Send them the invite. On iPhone they use the web page; "
+                + "on Android they can install SafeCheck too and paste the link.", 0xFFFEF3C7);
         button("Share invite link", TEAL, v -> shareInvite());
         button("Copy invite link", GREY, v -> {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("invite", s.inviteLink()));
             toast("Copied");
         });
-        button("I've sent it — check if she joined", GREY, v -> refreshFriend(true));
-        text("Status: waiting — your friend hasn't joined yet.", 15, 0xFFB45309, true);
-        gap(16);
-        button("🆘  SOS — alert my friend now", RED, v -> new AlertDialog.Builder(this)
-                .setTitle("SOS isn't active yet")
-                .setMessage("Nobody would receive it: your friend hasn't joined. Once she opens the invite and turns on alerts, "
-                        + "this button sends her an alert with your location. You can then also send a harmless test alert.")
+        gap(14);
+        button("🆘  SOS", RED, v -> new AlertDialog.Builder(this).setTitle("SOS isn't active yet")
+                .setMessage("Nobody would receive it yet. As soon as your contact joins, SOS pops up a full-screen alarm on their device with your location.")
                 .setPositiveButton("OK", null).show());
-        text("SOS starts working as soon as your friend joins.", 13, GREY, false);
-        gap(16);
+        text("SOS works as soon as your contact joins.", 13, GREY, false);
+        gap(14);
         permissionsSection();
-        gap(24);
-        small("Start over with a new invite", v -> confirm("Start over?", "The old invite will stop working.", () -> { stopAll(); s.clear(); render(); }));
+        gap(20);
+        small("Cancel this invite", v -> confirm("Cancel invite?", "The link will stop working.", this::leave));
     }
 
     private void renderMain() {
-        String fn = s.friendName() == null ? "your friend" : s.friendName();
-        card("Joined: " + fn + " ✓",
-                s.friendAlertsOn() ? "Alerts are ON on her phone." : "⚠️ Alerts are OFF on her phone. Ask her to open SafeCheck and allow notifications.",
-                s.friendAlertsOn() ? 0xFFCCFBF1 : 0xFFFEF3C7);
-        gap(12);
-        // Safety code
-        try {
-            text("Safety code: " + Crypto.fingerprint(s.friendPub()), 16, Color.BLACK, true);
-            text("Check once that her screen shows the same number. If not, tap \"Start over\".", 13, GREY, false);
-        } catch (Exception ignored) { }
-        gap(16);
-
+        String on = s.otherName();
+        JSONObject o = s.other();
         DateFormat tf = DateFormat.getTimeInstance(DateFormat.SHORT);
-        if (s.active()) {
-            card("Check-ins are ON every " + s.intervalMin() + " min",
-                    "Next: " + tf.format(new Date(s.nextDue())) + ". If you miss one, she's alerted "
-                            + Scheduler.GRACE_MIN + " min later." + (s.serverInSync() ? "" : "\n⏳ Syncing with server…"),
-                    0xFFCCFBF1);
+
+        // ---- the other person ----
+        if (o != null && o.optBoolean("released")) {
+            boolean sos = "sos".equals(o.optString("release_reason"));
+            card((sos ? "🆘 " + on + " sent SOS" : "⚠️ " + on + " missed a check-in"), "Tap to see their location.", 0xFFFEE2E2)
+                    .setOnClickListener(v -> startActivity(new Intent(this, AlertActivity.class).putExtra("type", sos ? "sos" : "missed")));
         } else {
-            card("Check-ins are OFF", "Turn them on when you go out.", 0xFFE2E8F0);
+            String st;
+            if (o != null && o.optBoolean("active"))
+                st = "Check-ins ON · last OK " + time(o.optString("last_ok")) + " · next " + time(o.optString("next_due"));
+            else st = "Check-ins off" + (o != null && !o.isNull("last_ok") ? " · last OK " + time(o.optString("last_ok")) : "");
+            if (o != null && "web".equals(o.optString("platform")) && !o.optBoolean("push_ready"))
+                st += "\n⚠️ Alerts are OFF on their device — ask them to allow notifications.";
+            card("👤 " + on, st, 0xFFE0F2FE);
         }
-        gap(12);
+        gap(10);
 
-        Button ok = button("✅  I'm OK", TEAL, v -> {
-            AlarmReceiver.checkIn(this);
-            toast(s.active() ? "Checked in" : "Sent");
-            render();
-        });
-        ok.setTextSize(22);
-        ok.setMinHeight(dp(80));
-
+        // ---- me ----
+        if (s.active()) {
+            card("My check-ins: ON every " + s.intervalMin() + " min",
+                    "Next: " + tf.format(new Date(s.nextDue())) + ". If I miss it, " + on + " is alerted "
+                            + Scheduler.GRACE_MIN + " min later." + (s.inSync() ? "" : "\n⏳ Syncing…"), 0xFFCCFBF1);
+        } else {
+            card("My check-ins: OFF", "Turn on when you go out.", 0xFFE2E8F0);
+        }
+        Button ok = button("✅  I'm OK", TEAL, v -> { AlarmReceiver.checkIn(this); toast("Checked in"); render(); });
+        ok.setTextSize(21);
+        ok.setMinHeight(dp(72));
         if (!s.active()) {
             LinearLayout row = row();
             for (int m : new int[]{15, 30, 60}) {
                 Button b = new Button(this);
                 b.setText(m + " min");
-                b.setAllCaps(false);
                 style(b, m == s.intervalMin() ? TEAL : 0xFF94A3B8);
                 b.setOnClickListener(v -> { s.setInterval(m); render(); });
-                row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                lp.setMargins(dp(3), dp(6), dp(3), 0);
+                row.addView(b, lp);
             }
-            gap(8);
-            button("Turn check-ins ON", TEAL, v -> {
+            button("Turn my check-ins ON", TEAL, v -> {
                 if (!hasCorePermissions()) { askPermissions(); toast("Allow the permissions first"); return; }
                 s.setActive(true);
                 AlarmReceiver.checkIn(this);
                 render();
             });
         } else {
-            button("Turn check-ins OFF", GREY, v -> confirm("Turn off check-ins?",
-                    "Your friend won't be alerted if something happens.", () -> { stopAll(); render(); }));
+            button("Turn my check-ins OFF", GREY, v -> confirm("Turn off check-ins?",
+                    on + " won't be alerted if something happens.", () -> { stopCheckins(); render(); }));
         }
-        gap(12);
-        button("🆘  SOS — alert her now", RED, v -> confirm("Send SOS?",
-                "Your friend gets an alert right now with your location.", () -> {
-                    SyncWorker.enqueue(this, "sos");
-                    toast("Sending SOS…");
-                }));
-        button("Send " + fn + " a test alert", GREY, v -> io.execute(() -> {
-            try {
-                JSONObject r = Api.call(Api.owner(s, "owner_test"));
-                String res = r.optString("push");
-                ui.post(() -> toast("sent".equals(res) ? "Test alert sent to " + fn : "Couldn't deliver: " + res));
-            } catch (Exception e) { ui.post(() -> toast("Couldn't reach the server")); }
-        }));
-        gap(20);
-        messagesSection(fn);
-        gap(16);
-        permissionsSection();
-        gap(24);
-        small("Pair with a different friend", v -> confirm("Start over?",
-                "This removes the current pairing. You'll need to send a new invite.", () -> { stopAll(); s.clear(); render(); }));
-    }
+        gap(10);
+        Button sos = button("🆘  SOS — alert " + on + " now", RED, v -> confirm("Send SOS?",
+                on + " gets a full-screen alarm right now with your location.", this::sendSos));
+        sos.setMinHeight(dp(72));
+        sos.setTextSize(20);
 
-    private void messagesSection(String fn) {
-        text("Quick messages (encrypted)", 18, Color.BLACK, true);
+        // ---- messages ----
+        gap(16);
+        text("Messages (encrypted)", 18, Color.BLACK, true);
         LinearLayout row = null;
-        for (int i = 0; i < Messages.PRESETS.length; i++) {
+        for (int i = 0; i < Events.PRESETS.length; i++) {
             if (i % 2 == 0) row = row();
-            String m = Messages.PRESETS[i];
+            String m = Events.PRESETS[i];
             Button b = new Button(this);
             b.setText(m);
-            int col = ("Help".equals(m) || "Police".equals(m)) ? RED : ("Home safe".equals(m) || "Yes".equals(m)) ? TEAL : 0xFF334155;
-            style(b, col);
+            style(b, ("Help".equals(m) || "Police".equals(m)) ? RED : ("Home safe".equals(m) || "Yes".equals(m)) ? TEAL : DARK);
             b.setTextSize(15);
-            b.setOnClickListener(v -> {
-                v.setEnabled(false);
-                io.execute(() -> {
-                    try {
-                        Messages.send(this, m);
-                        ui.post(() -> { toast("Sent: " + m); render(); });
-                    } catch (Exception e) {
-                        SyncWorker.enqueueMessage(this, m); // retry in the background
-                        ui.post(() -> { v.setEnabled(true); toast("No connection — will send when online"); });
-                    }
-                });
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1);
+            b.setOnClickListener(v -> sendText(m, v));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), 1);
             lp.setMargins(dp(3), dp(3), dp(3), dp(3));
             row.addView(b, lp);
         }
+        LinearLayout box = row();
+        EditText input = new EditText(this);
+        input.setHint("Write anything (e.g. an address)…");
+        input.setText(draft);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setMaxLines(4);
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence a, int b, int c, int d) { }
+            public void onTextChanged(CharSequence a, int b, int c, int d) { draft = a.toString(); }
+            public void afterTextChanged(android.text.Editable e) { }
+        });
+        box.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+        Button send = new Button(this);
+        send.setText("Send");
+        style(send, TEAL);
+        send.setOnClickListener(v -> {
+            String t = draft.trim();
+            if (t.isEmpty()) return;
+            if (t.length() > 500) { toast("Too long (max 500 characters)"); return; }
+            draft = "";
+            sendText(t, v);
+        });
+        box.addView(send, new LinearLayout.LayoutParams(-2, dp(52)));
         text("Help and Police also send your location.", 13, GREY, false);
-        org.json.JSONArray h = s.history();
-        if (h.length() > 0) {
-            gap(8);
-            DateFormat tf = DateFormat.getTimeInstance(DateFormat.SHORT);
-            for (int i = h.length() - 1; i >= Math.max(0, h.length() - 10); i--) {
-                JSONObject m = h.optJSONObject(i);
-                if (m == null) continue;
-                boolean me = "me".equals(m.optString("from"));
-                text((me ? "You" : fn) + " · " + tf.format(new Date(m.optLong("t"))) + ":  " + m.optString("m"),
-                        15, me ? GREY : Color.BLACK, !me);
-            }
+        JSONArray h = s.history();
+        for (int i = h.length() - 1; i >= Math.max(0, h.length() - 15); i--) {
+            JSONObject m = h.optJSONObject(i);
+            if (m == null) continue;
+            boolean me = "me".equals(m.optString("from"));
+            TextView tv = text((me ? "You" : on) + " · " + tf.format(new Date(m.optLong("t"))) + ":  " + m.optString("m")
+                    + (m.has("loc") ? "  📍" : ""), 15, me ? GREY : Color.BLACK, !me);
+            JSONObject loc = m.optJSONObject("loc");
+            if (loc != null && loc.has("lat")) tv.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("geo:" + loc.optDouble("lat") + "," + loc.optDouble("lon") + "?q=" + loc.optDouble("lat") + "," + loc.optDouble("lon")))));
         }
+
+        // ---- settings ----
+        gap(18);
+        try {
+            text("Safety code: " + Crypto.fingerprint(s.otherPub()), 15, Color.BLACK, true);
+            text("Their screen should show " + Crypto.fingerprint(s.myPub()) + " for you. Compare once.", 13, GREY, false);
+        } catch (Exception ignored) { }
+        button("Send " + on + " a test alert", GREY, v -> io.execute(() -> {
+            try {
+                JSONObject r = Api.call(Api.me(s, "test"));
+                ui.post(() -> toast("Test sent" + ("sent".equals(r.optString("push")) || "n/a".equals(r.optString("push")) ? "" : " (their alerts may be off)")));
+            } catch (Exception e) { ui.post(() -> toast("Couldn't reach the server")); }
+        }));
+        gap(10);
+        permissionsSection();
+        gap(20);
+        small("Disconnect from " + on, v -> confirm("Disconnect?", "You'll need a new invite to reconnect.", this::leave));
     }
 
-    private void permissionsSection() {
-        StringBuilder missing = new StringBuilder();
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            missing.append("• Notifications (needed for the prompts)\n");
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
-            missing.append("• Location\n");
-        else if (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED)
-            missing.append("• Location \"Allow all the time\" (so your position is sent even if you can't answer)\n");
-        PowerManager pm = getSystemService(PowerManager.class);
-        if (!pm.isIgnoringBatteryOptimizations(getPackageName()))
-            missing.append("• Battery: unrestricted (so Android doesn't delay check-ins)\n");
-        if (missing.length() == 0) { text("✓ All permissions set", 14, TEAL, false); return; }
-        text("Needed for this to work reliably:", 15, RED, true);
-        text(missing.toString().trim(), 14, GREY, false);
-        button("Fix permissions", RED, v -> askPermissions());
-    }
+    // ================= actions =================
 
-    // ---------- actions ----------
-
-    private void shareInvite() {
-        String msg = "I set up SafeCheck so you get an alert if I don't check in. Open this on your phone (iPhone: use Safari): "
-                + s.inviteLink();
-        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, msg), "Send invite"));
-    }
-
-    private void refreshFriend(boolean loud) {
+    private void sendSos() {
+        AlertDialog wait = new AlertDialog.Builder(this).setTitle("Sending SOS…").setCancelable(false).show();
         io.execute(() -> {
             try {
-                JSONObject r = Api.call(Api.owner(s, "owner_status"));
-                if (r.optBoolean("joined")) {
-                    boolean isNew = s.friendPub() == null;
-                    s.setFriendPub(r.getString("friend_pub"));
-                    String fn = r.isNull("friend_name") ? null : r.optString("friend_name", null);
-                    s.setFriend(fn, r.optBoolean("push_ready"));
-                    ui.post(() -> {
-                        if (isNew) new AlertDialog.Builder(this).setTitle("Your friend joined ✓")
-                                .setMessage((fn == null ? "Your friend" : fn) + " is connected. Compare the safety code with her screen once.")
-                                .setPositiveButton("OK", null).show();
-                        render();
-                        InboxService.start(this);
-                    });
-                } else if (loud) ui.post(() -> toast("Not joined yet"));
+                Events.sos(this);
+                ui.post(() -> { wait.dismiss(); new AlertDialog.Builder(this).setTitle("SOS sent ✓")
+                        .setMessage(s.otherName() + " has been alerted with your location.").setPositiveButton("OK", null).show(); });
             } catch (Exception e) {
-                if (loud) ui.post(() -> toast("Couldn't reach the server"));
+                SyncWorker.enqueue(this, "sos");
+                ui.post(() -> { wait.dismiss(); new AlertDialog.Builder(this).setTitle("No connection")
+                        .setMessage("SOS will be sent automatically as soon as you're online. If you can, call 112.")
+                        .setPositiveButton("OK", null).show(); });
             }
         });
     }
 
-    private void stopAll() {
+    private void sendText(String m, View v) {
+        v.setEnabled(false);
+        io.execute(() -> {
+            try {
+                Events.send(this, m);
+                ui.post(() -> { toast("Sent"); render(); });
+            } catch (Exception e) {
+                SyncWorker.enqueueMessage(this, m);
+                ui.post(() -> { v.setEnabled(true); toast("No connection — will send when online"); });
+            }
+        });
+    }
+
+    private void shareInvite() {
+        String msg = "Let's look out for each other with SafeCheck. Open this link (iPhone: in Safari): " + s.inviteLink();
+        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, msg), "Send invite"));
+    }
+
+    private void stopCheckins() {
         boolean was = s.active();
         s.setActive(false);
         Scheduler.cancel(this);
         Notify.clearPrompt(this);
-        if (was && s.pairId() != null) SyncWorker.enqueue(this, "stop");
+        if (was && s.paired()) SyncWorker.enqueue(this, "stop");
+    }
+
+    private void leave() {
+        stopCheckins();
+        String pid = s.pairId(), tk = s.token();
+        io.execute(() -> { try { Api.call(new JSONObject().put("action", "leave").put("pair_id", pid).put("token", tk)); } catch (Exception ignored) { } });
+        s.clearPairing();
+        InboxService.stop(this);
+        render();
     }
 
     private boolean hasCorePermissions() {
@@ -320,30 +394,54 @@ public class MainActivity extends Activity {
         return notif && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean fullScreenOk() {
+        return Build.VERSION.SDK_INT < 34 || getSystemService(android.app.NotificationManager.class).canUseFullScreenIntent();
+    }
+
+    private void permissionsSection() {
+        StringBuilder miss = new StringBuilder();
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            miss.append("• Notifications\n");
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            miss.append("• Location\n");
+        else if (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED)
+            miss.append("• Location \"Allow all the time\"\n");
+        if (!getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
+            miss.append("• Battery: unrestricted\n");
+        if (!fullScreenOk()) miss.append("• Full-screen alerts (for SOS pop-ups)\n");
+        if (miss.length() == 0) { text("✓ All permissions set", 14, TEAL, false); return; }
+        text("Needed so alerts always get through:", 15, RED, true);
+        text(miss.toString().trim(), 14, GREY, false);
+        button("Fix permissions", RED, v -> askPermissions());
+    }
+
     private void askPermissions() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
-            return;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1); return;
         }
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 2);
-            return;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 2); return;
         }
         if (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             new AlertDialog.Builder(this).setTitle("Allow location all the time")
-                    .setMessage("On the next screen choose \"Allow all the time\". Your location is encrypted on this phone "
-                            + "and only your friend can read it, and only if you miss a check-in or press SOS.")
+                    .setMessage("Choose \"Allow all the time\" on the next screen. Your location is encrypted on this phone and your contact "
+                            + "can only see it if you miss a check-in, press SOS, or send Help/Police.")
                     .setPositiveButton("Continue", (d, w) -> requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 3))
-                    .setNegativeButton("Skip", null).show();
+                    .setNegativeButton("Skip", (d, w) -> askBatteryAndFullScreen()).show();
             return;
         }
-        PowerManager pm = getSystemService(PowerManager.class);
-        if (!pm.isIgnoringBatteryOptimizations(getPackageName())) {
-            try {
-                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
-            } catch (Exception e) {
-                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-            }
+        askBatteryAndFullScreen();
+    }
+
+    private void askBatteryAndFullScreen() {
+        if (!getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())) {
+            try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+            catch (Exception e) { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+            return;
+        }
+        if (!fullScreenOk()) {
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName()))); }
+            catch (Exception ignored) { }
         }
     }
 
@@ -353,43 +451,51 @@ public class MainActivity extends Activity {
         if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) ui.postDelayed(this::askPermissions, 400);
     }
 
-    // ---------- tiny view helpers ----------
+    // ================= view helpers =================
+
+    private String time(String isoTime) {
+        if (isoTime == null || isoTime.isEmpty() || "null".equals(isoTime)) return "—";
+        try {
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            return DateFormat.getTimeInstance(DateFormat.SHORT).format(f.parse(isoTime.substring(0, 19)));
+        } catch (Exception e) { return "—"; }
+    }
 
     private int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
-    private void gap(int h) { View v = new View(this); root.addView(v, new LinearLayout.LayoutParams(1, dp(h))); }
+    private void gap(int h) { root.addView(new View(this), new LinearLayout.LayoutParams(1, dp(h))); }
 
     private TextView text(String t, int size, int color, boolean bold) {
         TextView v = new TextView(this);
-        v.setText(t);
-        v.setTextSize(size);
-        v.setTextColor(color);
+        v.setText(t); v.setTextSize(size); v.setTextColor(color);
         if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
         v.setPadding(0, dp(3), 0, dp(3));
         root.addView(v);
         return v;
     }
 
-    private void card(String title, String body, int bg) {
+    private LinearLayout card(String title, String body, int bg) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        c.setPadding(dp(16), dp(12), dp(16), dp(12));
         GradientDrawable d = new GradientDrawable();
-        d.setColor(bg);
-        d.setCornerRadius(dp(14));
+        d.setColor(bg); d.setCornerRadius(dp(14));
         c.setBackground(d);
         TextView a = new TextView(this);
         a.setText(title); a.setTextSize(18); a.setTypeface(Typeface.DEFAULT_BOLD); a.setTextColor(Color.BLACK);
         TextView b = new TextView(this);
         b.setText(body); b.setTextSize(15); b.setTextColor(GREY);
         c.addView(a); c.addView(b);
-        root.addView(c);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(6);
+        root.addView(c, lp);
+        return c;
     }
 
     private void style(Button b, int color) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(14));
+        d.setColor(color); d.setCornerRadius(dp(14));
         b.setBackground(d);
         b.setTextColor(Color.WHITE);
         b.setTextSize(17);
@@ -400,7 +506,7 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         style(b, color);
-        b.setMinHeight(dp(56));
+        b.setMinHeight(dp(54));
         b.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(8);
@@ -417,6 +523,7 @@ public class MainActivity extends Activity {
     private LinearLayout row() {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(r, new LinearLayout.LayoutParams(-1, -2));
         return r;
     }
