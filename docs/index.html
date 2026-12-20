@@ -403,6 +403,13 @@ async function liveLoop() {
   looping = false;
 }
 async function refresh(first) {
+  const newInvite = parseInvite(location.hash);
+  if (P && newInvite && newInvite.circle_id !== P.circle_id) {
+    if (confirm("You're already in a SafeCheck circle. Leave it and join this new one?")) {
+      try { await api(me("leave")); } catch {}
+      await kvClear(); P = null; ST = null; MSGS = []; LAST = 0;
+    } else history.replaceState(null, "", location.pathname);
+  }
   if (!P) {
     const invite = parseInvite(location.hash);
     if (isIOS && !standalone) return screenInstallIOS(invite);
@@ -423,6 +430,7 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
   navigator.serviceWorker.addEventListener("message", () => { if (P) pollEvents(0).catch(() => {}); });
 }
+addEventListener("hashchange", () => refresh());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && P) refresh(); });
 load().then(() => refresh(true));
 </script>
