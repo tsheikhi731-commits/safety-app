@@ -245,13 +245,19 @@ public class MainActivity extends Activity {
                                 .putExtra("type", sos ? "sos" : "missed").putExtra("member", mid).putExtra("name", nm)));
             } else {
                 String st;
+                JSONObject live = Events.liveLocation(s, o);
                 if (o.optBoolean("active"))
                     st = "Check-ins ON · last OK " + time(o.optString("last_ok")) + " · next " + time(o.optString("next_due"));
                 else st = "Check-ins off" + (!o.isNull("last_ok") ? " · last OK " + time(o.optString("last_ok")) : "");
                 if ("web".equals(o.optString("platform")) && !o.optBoolean("push_ready"))
                     st += "\n⚠️ Alerts are OFF on their device — ask them to allow notifications.";
                 int col = !o.optBoolean("active") ? 0xFFC4B5FD : 0xFFEC4899;
-                personCard(nm, st, col, 0xFFF3E8FF);
+                if (live != null && live.has("lat")) {
+                    st = "📍 Sharing live location — tap to open map\n(updated " + time(o.optString("live_at")) + ", until " + time(o.optString("live_until")) + ")\n" + st;
+                    double la = live.optDouble("lat"), lo = live.optDouble("lon");
+                    personCard(nm, st, 0xFF7C3AED, 0xFFF3E8FF).setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("geo:" + la + "," + lo + "?q=" + la + "," + lo + "(" + Uri.encode(nm) + ")"))));
+                } else personCard(nm, st, col, 0xFFF3E8FF);
             }
         }
         if (s.members().length() < 5) {
@@ -291,6 +297,38 @@ public class MainActivity extends Activity {
         } else {
             button("Turn my check-ins OFF", GREY, v -> confirm("Turn off check-ins?",
                     on + " won't be alerted if something happens.", () -> { stopCheckins(); render(); }));
+        }
+        // ---- my live location ----
+        gap(10);
+        if (s.sharingLive()) {
+            card("📍 Sharing my live location", "Until " + tf.format(new Date(s.liveUntil())) + ". Updated every 30 seconds, encrypted.", 0xFFF3E8FF);
+            button("Stop sharing live location", DARK, v -> io.execute(() -> {
+                try { Events.liveStop(this); } catch (Exception ignored) { }
+                ui.post(this::render);
+            }));
+        } else {
+            text("Share my live location:", 15, TXT, true);
+            LinearLayout lrow = row();
+            int[] mins = {15, 60, 240};
+            String[] labels = {"15 min", "1 hour", "4 hours"};
+            for (int i = 0; i < mins.length; i++) {
+                int mm = mins[i];
+                Button b = new Button(this);
+                b.setText(labels[i]);
+                style(b, TEAL);
+                b.setTextSize(15);
+                b.setOnClickListener(v -> {
+                    if (!hasCorePermissions()) { askPermissions(); return; }
+                    v.setEnabled(false);
+                    io.execute(() -> {
+                        try { Events.liveStart(this, mm); ui.post(() -> { toast("Sharing live location"); render(); }); }
+                        catch (Exception e) { ui.post(() -> { v.setEnabled(true); toast("Couldn't start: " + e.getMessage()); }); }
+                    });
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                lrow.addView(b, lp);
+            }
         }
         gap(10);
         String sosLabel = "🆘  Hold for SOS";

@@ -57,6 +57,41 @@ public final class Events {
         } catch (Exception ignored) { }
     }
 
+    /** Live location (encrypted for me) of a member who is sharing, or null. */
+    static JSONObject liveLocation(Store s, JSONObject member) {
+        if (member == null || member.isNull("live_until")) return null;
+        JSONObject p = member.optJSONObject("live");
+        if (p == null) return null;
+        try { return new JSONObject(Crypto.open(s.myPriv(), p.getString("e"), p.getString("iv"), p.getString("c"))); }
+        catch (Exception e) { return null; }
+    }
+
+    static void liveStart(Context c, int minutes) throws Exception {
+        Store s = new Store(c);
+        JSONObject b = Api.me(s, "live_start").put("minutes", minutes);
+        JSONObject map = Api.sealForOthers(s, Loc.snapshot(c, "live"));
+        if (map != null) b.put("payload", map);
+        Api.call(b);
+        s.setLiveUntil(System.currentTimeMillis() + minutes * 60_000L);
+        InboxService.start(c);
+    }
+
+    static void liveStop(Context c) throws Exception {
+        Store s = new Store(c);
+        s.setLiveUntil(0);
+        Api.call(Api.me(s, "live_stop"));
+    }
+
+    /** Sends one live position update (called every ~30 s while sharing). */
+    static void liveTick(Context c) throws Exception {
+        Store s = new Store(c);
+        if (!s.sharingLive()) return;
+        JSONObject map = Api.sealForOthers(s, Loc.snapshot(c, "live"));
+        if (map == null) return;
+        JSONObject r = Api.call(Api.me(s, "live_update").put("payload", map));
+        if (r.optBoolean("stopped")) s.setLiveUntil(0);
+    }
+
     /** Long-polls for new events and reacts to them. Returns the number of new events. */
     static int poll(Context c, int waitSec) throws Exception {
         Store s = new Store(c);
@@ -108,6 +143,9 @@ public final class Events {
                     break;
                 case "test":
                     Notify.info(c, "Test from " + who, "Alerts work. No action needed.");
+                    break;
+                case "live_start":
+                    Notify.info(c, "📍 " + who + " is sharing live location", "Open SafeCheck to see it on the map.");
                     break;
             }
         }

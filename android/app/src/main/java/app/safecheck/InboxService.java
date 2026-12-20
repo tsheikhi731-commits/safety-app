@@ -60,6 +60,13 @@ public class InboxService extends Service {
                 }
             }, "inbox");
             loop.start();
+            // Live location: send a fresh encrypted position every 30 s while sharing.
+            new Thread(() -> {
+                while (running) {
+                    try { Events.liveTick(this); } catch (Exception ignored) { }
+                    try { Thread.sleep(30_000); } catch (InterruptedException ie) { return; }
+                }
+            }, "live").start();
         }
         return START_STICKY;
     }

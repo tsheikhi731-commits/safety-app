@@ -264,6 +264,10 @@ async function screenMain() {
     if (o.released) {
       h += `<div class="card alert openalert person" data-id="${o.id}"><div class="av red">${ini}</div><div>
         <p class="big">${nm}</p><p>${o.release_reason === "sos" ? "🆘 Sent SOS" : "⚠️ Missed a check-in"} — tap to see location</p></div></div>`;
+    } else if (o.live) {
+      h += `<div class="card info person openlive" data-id="${o.id}"><div class="av" style="background:var(--teal)">${ini}</div><div>
+        <p class="big">${nm}</p><p style="margin:0">📍 Sharing live location — tap to see map</p>
+        <p class="muted" style="margin:0">Updated ${fmt(o.live_at)} · until ${fmt(o.live_until)}</p></div></div>`;
     } else {
       h += `<div class="card info person"><div class="av ${o.active ? "green" : "grey"}">${ini}</div><div>
         <p class="big">${nm}</p><p class="muted" style="margin:0">${o.active
@@ -281,6 +285,11 @@ async function screenMain() {
   if (!m.active) h += `<div class="grid3" style="margin-top:8px">${[15,30,60].map(x => `<button class="dark iv ${x === (window._iv || 30) ? "sel" : ""}" data-v="${x}">${x} min</button>`).join("")}</div>
       <button id="on">Turn my check-ins ON</button>`;
   else h += `<button class="grey" id="off">Turn my check-ins OFF</button>`;
+  h += ST.me.live_until
+    ? `<div class="card info"><p class="big">📍 Sharing my live location</p><p class="muted">Until ${fmt(ST.me.live_until)}. Updates every 30 s while this page is open${isIOS ? " (iPhone can't share from the background)" : ""}.</p>
+        <button class="dark" id="livestop">Stop sharing</button></div>`
+    : `<p class="big" style="margin:14px 0 0">Share my live location:</p>
+       <div class="grid3" style="margin-top:6px">${[[15,"15 min"],[60,"1 hour"],[240,"4 hours"]].map(([v,l]) => `<button class="livego" data-v="${v}">${l}</button>`).join("")}</div>`;
   h += `<button class="red" id="sos"><span class="fill"></span><span style="position:relative">🆘 Hold for SOS</span></button>
     <p class="muted" style="text-align:center">Alerts ${on} with a full-screen alarm and your location.</p>`;
   // messages
@@ -309,6 +318,9 @@ async function screenMain() {
 
   const $ = (id) => document.getElementById(id);
   document.querySelectorAll(".openalert").forEach(el => el.onclick = () => showOverlay(el.dataset.id, true));
+  document.querySelectorAll(".openlive").forEach(el => el.onclick = () => showLive(el.dataset.id));
+  document.querySelectorAll(".livego").forEach(b => b.onclick = () => liveStart(+b.dataset.v, b));
+  if ($("livestop")) $("livestop").onclick = liveStop;
   if ($("invite")) $("invite").onclick = shareInvite;
   $("ok").onclick = async (e) => { e.target.disabled = true; await checkin(m.active, m.interval_min); };
   document.querySelectorAll(".iv").forEach(b => b.onclick = () => { window._iv = +b.dataset.v; render(); });
@@ -366,6 +378,48 @@ async function leave() {
   await kvClear(); P = null; ST = null; MSGS = []; LAST = 0; refresh();
 }
 
+// ---------- live location ----------
+let liveTimer = null, liveWatch = null, lastPos = null;
+async function liveSend(first, minutes) {
+  const loc = lastPos || await getLocation();
+  const payload = await sealForOthers({ ...loc, kind: "live" });
+  if (first) await api(me("live_start", { minutes, payload }));
+  else if (payload) { const r = await api(me("live_update", { payload })); if (r.stopped) liveStopLocal(); }
+}
+function shareLoop() {
+  if (liveWatch == null && navigator.geolocation)
+    liveWatch = navigator.geolocation.watchPosition((p) => { lastPos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: Math.round(p.coords.accuracy), t: p.timestamp }; },
+      () => {}, { enableHighAccuracy: true, maximumAge: 15000 });
+  clearInterval(liveTimer);
+  liveTimer = setInterval(() => { if (ST?.me?.live_until && new Date(ST.me.live_until) > new Date()) liveSend(false).catch(() => {}); else liveStopLocal(); }, 30000);
+}
+function liveStopLocal() { clearInterval(liveTimer); liveTimer = null; if (liveWatch != null) navigator.geolocation.clearWatch(liveWatch); liveWatch = null; }
+async function liveStart(minutes, btn) {
+  btn.disabled = true;
+  try { await liveSend(true, minutes); await refreshStatus(); shareLoop(); render(); }
+  catch (e) { alert("Couldn't start: " + e.message); btn.disabled = false; }
+}
+async function liveStop() { liveStopLocal(); try { await api(me("live_stop")); } catch {} await refreshStatus(); render(); }
+
+let liveViewTimer = null;
+async function showLive(id) {
+  const o = others().find(x => x.id === id);
+  if (!o || !o.live) { $ov.style.display = "none"; clearInterval(liveViewTimer); return; }
+  let loc = null; try { loc = JSON.parse(await scOpen(KEY, o.live)); } catch {}
+  let h = `<h2>📍 ${esc(o.name)}</h2><p>Live location · updated ${fmt(o.live_at)} · until ${fmt(o.live_until)}</p>`;
+  if (loc && loc.lat != null) {
+    const d = 0.006;
+    h += `<p>±${esc(loc.acc)} m${loc.batt != null ? " · battery " + esc(loc.batt) + "%" : ""}</p>
+      <iframe src="https://www.openstreetmap.org/export/embed.html?bbox=${loc.lon-d},${loc.lat-d},${loc.lon+d},${loc.lat+d}&layer=mapnik&marker=${loc.lat},${loc.lon}"></iframe>
+      <a class="btn" href="${isIOS ? `https://maps.apple.com/?ll=${loc.lat},${loc.lon}&q=${encodeURIComponent(o.name)}` : `https://www.google.com/maps/search/?api=1&query=${loc.lat},${loc.lon}`}">Open in Maps</a>`;
+  } else h += `<p>Waiting for their position…</p>`;
+  h += `<button id="close">Close</button>`;
+  $ov.innerHTML = h; $ov.style.display = "block"; $ov.style.background = "var(--teal)";
+  document.getElementById("close").onclick = () => { clearInterval(liveViewTimer); $ov.style.display = "none"; $ov.style.background = ""; };
+  clearInterval(liveViewTimer);
+  liveViewTimer = setInterval(async () => { try { await refreshStatus(); showLive(id); } catch {} }, 20000);
+}
+
 // ---------- alert overlay ----------
 async function showOverlay(id, manual) {
   const o = others().find(x => x.id === id);
@@ -386,6 +440,7 @@ async function showOverlay(id, manual) {
     <p class="muted" style="color:#fee2e2">Messages go to the whole circle:</p>
     <div class="grid3">${["Okay?","Come","Stay where you are"].map(x => `<button class="ovm" data-m="${x}">${x}</button>`).join("")}</div>
     <button id="mute">Stop sound</button><button id="close">Close</button>`;
+  clearInterval(liveViewTimer); $ov.style.background = "";
   $ov.innerHTML = h; $ov.style.display = "block";
   $ov.querySelectorAll(".ovm").forEach(b => b.onclick = () => sendText(b.dataset.m, b));
   document.getElementById("mute").onclick = stopAlarm;
@@ -454,6 +509,7 @@ async function refresh(first) {
     return;
   }
   render();
+  if (ST.me.live_until && !liveTimer) shareLoop();
   if (first) { const r = others().find(x => x.released); if (r) showOverlay(r.id, true); }
   liveLoop();
 }

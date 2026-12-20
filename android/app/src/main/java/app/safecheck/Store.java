@@ -89,6 +89,11 @@ public final class Store {
     public boolean inSync() { return p.getBoolean("in_sync", true); }
     public void setInSync(boolean s) { p.edit().putBoolean("in_sync", s).apply(); }
 
+    // live location sharing (until this time, in ms)
+    public long liveUntil() { return p.getLong("live_until", 0); }
+    public void setLiveUntil(long t) { p.edit().putLong("live_until", t).apply(); }
+    public boolean sharingLive() { return liveUntil() > System.currentTimeMillis(); }
+
     // events / messages
     public long lastEventId() { return p.getLong("last_event", 0); }
     public void setLastEventId(long id) { p.edit().putLong("last_event", id).apply(); }
@@ -112,6 +117,6 @@ public final class Store {
 
     public void clearCircle() {
         p.edit().remove("circle_id").remove("member_id").remove("token").remove("invite_link").remove("members")
-                .remove("history").remove("last_event").putBoolean("active", false).apply();
+                .remove("history").remove("last_event").remove("live_until").putBoolean("active", false).apply();
     }
 }

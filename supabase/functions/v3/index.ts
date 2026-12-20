@@ -105,6 +105,10 @@ function view(m: any, viewerId: string) {
     // Each viewer only gets the box encrypted for them, and only after an alert.
     payload: !self && m.released && m.payload ? m.payload[viewerId] ?? null : null,
     payload_at: m.released ? m.payload_at : null,
+    // Live location: only while the person is sharing, and only the box encrypted for this viewer.
+    live_until: m.live_until && new Date(m.live_until).getTime() > Date.now() ? m.live_until : null,
+    live: !self && m.live && m.live_until && new Date(m.live_until).getTime() > Date.now() ? m.live[viewerId] ?? null : null,
+    live_at: m.live_until && new Date(m.live_until).getTime() > Date.now() ? m.live_at : null,
   };
 }
 
@@ -230,6 +234,28 @@ Deno.serve(async (req) => {
       case "send":
         if (!okMap(b.sealed)) return json({ error: "bad message" }, 400);
         return json({ ok: true, ...(await emit(m, "text", b.sealed, { title: "SafeCheck", body: "New message" })) });
+
+      case "live_start": {
+        const minutes = Math.min(Math.max(parseInt(b.minutes ?? 60), 5), 480);
+        const until = iso(Date.now() + minutes * 60_000);
+        const upd: Record<string, unknown> = { live_until: until };
+        if (okMap(b.payload)) { upd.live = b.payload; upd.live_at = iso(Date.now()); }
+        await db.from("cmembers").update(upd).eq("id", m.id);
+        await emit(m, "live_start", null, { title: "📍 SafeCheck", body: "Someone in your circle is sharing their live location." });
+        return json({ ok: true, live_until: until });
+      }
+
+      case "live_update": {
+        if (!m.live_until || new Date(m.live_until).getTime() < Date.now()) return json({ ok: false, stopped: true });
+        if (!okMap(b.payload)) return json({ error: "bad payload" }, 400);
+        await db.from("cmembers").update({ live: b.payload, live_at: iso(Date.now()) }).eq("id", m.id);
+        return json({ ok: true, live_until: m.live_until });
+      }
+
+      case "live_stop":
+        await db.from("cmembers").update({ live_until: null, live: null, live_at: null }).eq("id", m.id);
+        await emit(m, "live_stop", null, null);
+        return json({ ok: true });
 
       case "test":
         return json({ ok: true, ...(await emit(m, "test", null, { title: "SafeCheck test", body: "This is only a test. No action needed." })) });
