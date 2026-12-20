@@ -30,7 +30,7 @@ public class SosActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(0xFF0B1220);
+        root.setBackgroundColor(0xFF2E1065);
         int pad = dp(24);
         root.setPadding(pad, pad, pad, pad);
 
@@ -56,7 +56,7 @@ public class SosActivity extends Activity {
 
         TextView close = new TextView(this);
         close.setText("Close");
-        close.setTextColor(0xFF94A3B8); close.setTextSize(16); close.setGravity(Gravity.CENTER);
+        close.setTextColor(0xFFD8B4FE); close.setTextSize(16); close.setGravity(Gravity.CENTER);
         close.setPadding(0, dp(40), 0, 0);
         close.setOnClickListener(v -> finish());
         root.addView(close);

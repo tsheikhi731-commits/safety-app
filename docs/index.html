@@ -5,28 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="SafeCheck">
-<meta name="theme-color" content="#0F766E">
+<meta name="theme-color" content="#DB2777">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>SafeCheck</title>
 <style>
-  :root { --teal:#0F766E; --red:#B91C1C; --grey:#475569; --dark:#334155; --bg:#F8FAFC; --card:#fff; --txt:#0f172a;
-          --ok:#CCFBF1; --warn:#FEF3C7; --info:#E0F2FE; --off:#E2E8F0; --alert:#FEE2E2; --line:#e2e8f0; }
+  /* Palette: white, pink, red and purple */
+  :root { --teal:#7C3AED; --pink:#DB2777; --red:#DC2626; --grey:#7A5A80; --dark:#A855F7; --bg:#FFF7FB; --card:#fff; --txt:#3B0764;
+          --ok:#FCE7F3; --warn:#FFE4E6; --info:#F3E8FF; --off:#F5F3FF; --alert:#FEE2E2; --line:#F3E8FF; --title:#DB2777; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#0B1220; --card:#162032; --txt:#F1F5F9; --grey:#94A3B8; --ok:#0F3D38; --warn:#433410; --info:#132B42; --off:#1E293B; --alert:#4C1515; --line:#1e293b; }
-    input, textarea { background:#0f172a !important; color:var(--txt); border-color:#334155 !important; }
+    :root { --bg:#1A0B24; --card:#2A1438; --txt:#FDF4FF; --grey:#D8B4FE; --ok:#4A1238; --warn:#4A1A2A; --info:#2E1450; --off:#2A1438;
+            --alert:#4C1525; --line:#3B1A50; --title:#F9A8D4; }
+    input, textarea { background:#1A0B24 !important; color:var(--txt); border-color:#5B2A7A !important; }
   }
   * { box-sizing:border-box; }
   body { margin:0; font:17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--txt);
          padding:max(22px, env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom)); max-width:640px; margin:0 auto; }
-  h1 { font-size:27px; margin:0; } .sub { color:var(--grey); margin:0 0 14px; font-size:15px; }
+  h1 { font-size:28px; margin:0; color:var(--title); } .sub { color:var(--grey); margin:0; font-size:14px; }
+  header { display:flex; align-items:center; gap:8px; margin-bottom:12px; } header .mid { flex:1; text-align:center; }
+  header img { width:58px; height:72px; }
+  button.pink { background:var(--pink); }
   .card { background:var(--card); border-radius:20px; padding:14px 16px; margin:10px 0; box-shadow:0 2px 10px rgba(0,0,0,.06); }
   .ok { background:var(--ok); } .warn { background:var(--warn); } .info { background:var(--info); } .off { background:var(--off); }
   .alert { background:var(--alert); border:2px solid var(--red); }
   .person { display:flex; align-items:center; gap:14px; }
   .av { width:50px; height:50px; flex:none; border-radius:50%; display:grid; place-items:center; color:#fff; font-weight:700; font-size:20px;
         border:3px solid var(--card); box-shadow:0 0 0 2px var(--line); }
-  .av.green { background:#16A34A; } .av.grey { background:#94A3B8; } .av.red { background:var(--red); animation:pulse 1s infinite; }
+  .av.green { background:#EC4899; } .av.grey { background:#C4B5FD; } .av.red { background:var(--red); animation:pulse 1s infinite; }
   @keyframes pulse { 50% { transform:scale(1.08); } }
   #sos { position:relative; overflow:hidden; user-select:none; -webkit-user-select:none; touch-action:none; font-size:22px; padding:24px; }
   #sos .fill { position:absolute; inset:0; width:0; background:rgba(255,255,255,.28); }
@@ -51,8 +56,7 @@
 </style>
 </head>
 <body>
-<h1>SafeCheck</h1>
-<p class="sub">Look out for each other — end-to-end encrypted</p>
+<header><img src="doll_pink.svg" alt=""><div class="mid"><h1>SafeCheck</h1><p class="sub">Look out for each other 💜</p></div><img src="doll_purple.svg" alt=""></header>
 <div id="app"></div>
 <div id="overlay"></div>
 
@@ -273,7 +277,7 @@ async function screenMain() {
     ? `<div class="card ok"><p class="big">My check-ins: ON every ${m.interval_min} min</p>
         <p class="muted">Next: ${fmt(m.next_due)}. You'll get a notification; if you don't tap “I'm OK”, ${on} ${others().length > 1 ? "are" : "is"} alerted ${m.grace_min} min later.</p></div>`
     : `<div class="card off"><p class="big">My check-ins: OFF</p><p class="muted">Turn on when you go out.</p></div>`;
-  h += `<button class="huge" id="ok">✅ I'm OK</button>`;
+  h += `<button class="huge pink" id="ok">✅ I'm OK</button>`;
   if (!m.active) h += `<div class="grid3" style="margin-top:8px">${[15,30,60].map(x => `<button class="dark iv ${x === (window._iv || 30) ? "sel" : ""}" data-v="${x}">${x} min</button>`).join("")}</div>
       <button id="on">Turn my check-ins ON</button>`;
   else h += `<button class="grey" id="off">Turn my check-ins OFF</button>`;
@@ -281,7 +285,7 @@ async function screenMain() {
     <p class="muted" style="text-align:center">Alerts ${on} with a full-screen alarm and your location.</p>`;
   // messages
   h += `<div class="card"><p class="big">Messages</p>
-    <div class="grid">${PRESETS.map(x => `<button class="qm ${x==="Help"||x==="Police"?"red":x==="Home safe"||x==="Yes"?"":"dark"}" data-m="${esc(x)}">${esc(x)}</button>`).join("")}</div>
+    <div class="grid">${PRESETS.map(x => `<button class="qm ${x==="Help"||x==="Police"?"red":x==="Home safe"||x==="Yes"?"pink":"dark"}" data-m="${esc(x)}">${esc(x)}</button>`).join("")}</div>
     <div class="row" style="margin-top:8px"><textarea id="txt" rows="2" maxlength="500" placeholder="Write anything (e.g. an address)…">${esc(draft)}</textarea><button id="send">Send</button></div>
     <p class="muted">Help and Police also send your location.</p>
     ${MSGS.slice(-15).reverse().map(x => {

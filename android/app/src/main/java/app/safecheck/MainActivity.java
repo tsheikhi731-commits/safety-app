@@ -42,8 +42,9 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     static final String REFRESH = "app.safecheck.REFRESH";
-    private static final int TEAL = 0xFF0F766E, RED = 0xFFB91C1C, DARK = 0xFF334155;
-    private int BG = 0xFFF8FAFC, GREY = 0xFF475569, TXT = Color.BLACK;
+    // Palette: white, pink, red and purple.
+    private static final int TEAL = 0xFF7C3AED /* purple */, PINK = 0xFFDB2777, RED = 0xFFDC2626, DARK = 0xFFA855F7 /* light purple */;
+    private int BG = 0xFFFFF7FB, GREY = 0xFF7A5A80, TXT = 0xFF3B0764;
     private boolean night;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -78,13 +79,13 @@ public class MainActivity extends Activity {
         Scheduler.channels(this);
         night = Build.VERSION.SDK_INT >= 29 && (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        if (night) { BG = 0xFF0B1220; GREY = 0xFF94A3B8; TXT = 0xFFF1F5F9; }
+        if (night) { BG = 0xFF1A0B24; GREY = 0xFFD8B4FE; TXT = 0xFFFDF4FF; }
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int p = dp(18);
-        root.setPadding(p, dp(32), p, p);
+        root.setPadding(p, dp(20), p, p);
         sv.addView(root);
         setContentView(sv);
         if (getActionBar() != null) getActionBar().hide();
@@ -121,8 +122,25 @@ public class MainActivity extends Activity {
 
     private void render() {
         root.removeAllViews();
-        text("SafeCheck", 28, TXT, true);
-        text("Look out for each other — encrypted", 15, GREY, false);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.ImageView d1 = new android.widget.ImageView(this);
+        d1.setImageResource(R.drawable.doll_pink);
+        head.addView(d1, new LinearLayout.LayoutParams(dp(58), dp(72)));
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView ttl = new TextView(this);
+        ttl.setText("SafeCheck"); ttl.setTextSize(28); ttl.setTypeface(Typeface.DEFAULT_BOLD); ttl.setTextColor(night ? 0xFFF9A8D4 : PINK);
+        TextView sub = new TextView(this);
+        sub.setText("Look out for each other 💜"); sub.setTextSize(14); sub.setTextColor(GREY);
+        mid.addView(ttl); mid.addView(sub);
+        head.addView(mid, new LinearLayout.LayoutParams(0, -2, 1));
+        android.widget.ImageView d2 = new android.widget.ImageView(this);
+        d2.setImageResource(R.drawable.doll_purple);
+        head.addView(d2, new LinearLayout.LayoutParams(dp(58), dp(72)));
+        root.addView(head, new LinearLayout.LayoutParams(-1, -2));
         gap(12);
         if (!s.paired()) renderSetup();
         else if (!s.hasOthers()) renderWaiting();
@@ -139,7 +157,7 @@ public class MainActivity extends Activity {
         gap(8);
 
         if (pendingInvite != null) {
-            card("Invite received ✓", "Enter your name and tap Join.", 0xFFCCFBF1);
+            card("Invite received ✓", "Enter your name and tap Join.", 0xFFFCE7F3);
             button("Join", TEAL, v -> join(name.getText().toString().trim(), pendingInvite, v));
         } else {
             button("Start a new circle", TEAL, v -> create(name.getText().toString().trim(), v));
@@ -199,7 +217,7 @@ public class MainActivity extends Activity {
 
     private void renderWaiting() {
         card("Your circle is ready — invite up to 4 people", "Send them the invite. On iPhone they use the web page; "
-                + "on Android they can install SafeCheck too and paste the link. One link works for everyone.", 0xFFFEF3C7);
+                + "on Android they can install SafeCheck too and paste the link. One link works for everyone.", 0xFFFFE4E6);
         inviteButtons();
         gap(14);
         button("🆘  SOS", RED, v -> new AlertDialog.Builder(this).setTitle("SOS isn't active yet")
@@ -232,8 +250,8 @@ public class MainActivity extends Activity {
                 else st = "Check-ins off" + (!o.isNull("last_ok") ? " · last OK " + time(o.optString("last_ok")) : "");
                 if ("web".equals(o.optString("platform")) && !o.optBoolean("push_ready"))
                     st += "\n⚠️ Alerts are OFF on their device — ask them to allow notifications.";
-                int col = !o.optBoolean("active") ? 0xFF94A3B8 : 0xFF16A34A;
-                personCard(nm, st, col, 0xFFE0F2FE);
+                int col = !o.optBoolean("active") ? 0xFFC4B5FD : 0xFFEC4899;
+                personCard(nm, st, col, 0xFFF3E8FF);
             }
         }
         if (s.members().length() < 5) {
@@ -246,11 +264,11 @@ public class MainActivity extends Activity {
         if (s.active()) {
             card("My check-ins: ON every " + s.intervalMin() + " min",
                     "Next: " + tf.format(new Date(s.nextDue())) + ". If I miss it, " + on + " is alerted "
-                            + Scheduler.GRACE_MIN + " min later." + (s.inSync() ? "" : "\n⏳ Syncing…"), 0xFFCCFBF1);
+                            + Scheduler.GRACE_MIN + " min later." + (s.inSync() ? "" : "\n⏳ Syncing…"), 0xFFFCE7F3);
         } else {
-            card("My check-ins: OFF", "Turn on when you go out.", 0xFFE2E8F0);
+            card("My check-ins: OFF", "Turn on when you go out.", 0xFFF5F3FF);
         }
-        Button ok = button("✅  I'm OK", TEAL, v -> { AlarmReceiver.checkIn(this); toast("Checked in"); render(); });
+        Button ok = button("✅  I'm OK", PINK, v -> { AlarmReceiver.checkIn(this); toast("Checked in"); render(); });
         ok.setTextSize(21);
         ok.setMinHeight(dp(72));
         if (!s.active()) {
@@ -258,7 +276,7 @@ public class MainActivity extends Activity {
             for (int m : new int[]{15, 30, 60}) {
                 Button b = new Button(this);
                 b.setText(m + " min");
-                style(b, m == s.intervalMin() ? TEAL : 0xFF94A3B8);
+                style(b, m == s.intervalMin() ? TEAL : 0xFFD8B4FE);
                 b.setOnClickListener(v -> { s.setInterval(m); render(); });
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
                 lp.setMargins(dp(3), dp(6), dp(3), 0);
@@ -291,7 +309,7 @@ public class MainActivity extends Activity {
             String m = Events.PRESETS[i];
             Button b = new Button(this);
             b.setText(m);
-            style(b, ("Help".equals(m) || "Police".equals(m)) ? RED : ("Home safe".equals(m) || "Yes".equals(m)) ? TEAL : DARK);
+            style(b, ("Help".equals(m) || "Police".equals(m)) ? RED : ("Home safe".equals(m) || "Yes".equals(m)) ? PINK : DARK);
             b.setTextSize(15);
             b.setOnClickListener(v -> sendText(m, v));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), 1);
@@ -551,11 +569,11 @@ public class MainActivity extends Activity {
     /** Dark-mode version of a light card colour. */
     private int darken(int c) {
         switch (c) {
-            case 0xFFFEE2E2: return 0xFF4C1515;
-            case 0xFFCCFBF1: return 0xFF0F3D38;
-            case 0xFFE0F2FE: return 0xFF132B42;
-            case 0xFFFEF3C7: return 0xFF433410;
-            default: return 0xFF1E293B;
+            case 0xFFFEE2E2: return 0xFF4C1525;
+            case 0xFFFCE7F3: return 0xFF4A1238;
+            case 0xFFF3E8FF: return 0xFF2E1450;
+            case 0xFFFFE4E6: return 0xFF4A1A2A;
+            default: return 0xFF2A1438;
         }
     }
 
@@ -573,7 +591,7 @@ public class MainActivity extends Activity {
         av.setTextColor(Color.WHITE); av.setTextSize(20); av.setTypeface(Typeface.DEFAULT_BOLD); av.setGravity(Gravity.CENTER);
         GradientDrawable ad = new GradientDrawable();
         ad.setShape(GradientDrawable.OVAL); ad.setColor(statusColor);
-        ad.setStroke(dp(3), night ? 0xFF0B1220 : Color.WHITE);
+        ad.setStroke(dp(3), night ? 0xFF1A0B24 : Color.WHITE);
         av.setBackground(ad);
         c.addView(av, new LinearLayout.LayoutParams(dp(50), dp(50)));
         LinearLayout col = new LinearLayout(this);
